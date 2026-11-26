@@ -43,6 +43,7 @@ public sealed class HelperCoordinator : IDisposable
             _clipboardWatched.TryRemove(serial, out _);
             _mediaWatched.TryRemove(serial, out _);
             _otpWatched.TryRemove(serial, out _);
+            _pcClipboard.SetWatching(_clipboardWatched.Values.Any(v => v));
         };
         _pcClipboard.TextChanged += OnPcClipboardChanged;
         _pcClipboard.Start();
@@ -117,6 +118,7 @@ public sealed class HelperCoordinator : IDisposable
                 _otpWatched[serial] = false;
             }
         }
+        _pcClipboard.SetWatching(_clipboardWatched.Values.Any(v => v));
     }
 
     void OnPcClipboardChanged(string text)

@@ -187,7 +187,7 @@ public static class McpBridge
                 // Paneless isn't open: start it quietly in the notification area.
                 started = true;
                 until = DateTime.UtcNow + TimeSpan.FromSeconds(25);
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--tray") { UseShellExecute = false }); }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppPaths.ExecutablePath, "--tray") { UseShellExecute = false }); }
                 catch { return null; }
             }
             Thread.Sleep(400);

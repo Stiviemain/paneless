@@ -8,14 +8,18 @@
 | `src/Paneless.App` | The [Avalonia](https://avaloniaui.net/) app (MVVM with CommunityToolkit.Mvvm): windows, pages, view models, the mirror toolbar, Windows integration (`Platform/`), the MCP server for AI assistants (`Assistants/`), translations (`Localization/`). |
 | `tests/Paneless.Smoke` | A console app with checks: some run in memory, some against real devices. |
 | `build.ps1` | Builds the Windows installer with [Velopack](https://velopack.io). |
+| `build-linux.sh` | Builds the Linux AppImage and portable `.tar.gz` with [Velopack](https://velopack.io). |
 | `tools/make-icon.ps1` | Draws the logo: `Paneless.ico` (16–256 px) and `Paneless.png`. |
 | `docs/` | This guide and the README screenshots. |
 
 ## Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download).
-- scrcpy 5.x for running from source (`winget install Genymobile.scrcpy`). Paneless looks next to itself first (`scrcpy\`, as in the installer), then in winget's and Homebrew's folders, then in PATH.
-- Windows for the installer and the Windows-only parts (docked toolbar, key mapping, group control, hotkeys, tray autostart).
+- scrcpy 5.x for running from source (`winget install Genymobile.scrcpy` on Windows, or your package manager on Linux/macOS). Paneless looks next to itself first (`scrcpy/`, as in the packaged builds), then in winget's/Homebrew's/distro folders, then in `PATH`.
+- Windows for the Windows-only features (docked toolbar, key mapping, group control, global hotkeys, `--embed`).
+- On Linux:
+  - `libicu` (required by .NET 10), `libice6`/`libsm6` (X11 session management for Avalonia), and `fuse` / `fuse3` to run the AppImage directly (or use `--appimage-extract-and-run` / the `.tar.gz` portable archive). The bundled `scrcpy 5.0.1` + `adb` binary only needs standard `libc`/`libudev`.
+  - Optional desktop integrations: `libnotify-bin` (`notify-send` alerts), `wl-clipboard` (Wayland) or `xclip`/`xsel` (X11) for clipboard sync, and `libsecret-tools` (`secret-tool`) for encrypted auto-unlock codes.
 
 ```bash
 dotnet run --project src/Paneless.App
@@ -105,14 +109,13 @@ dotnet run --project tests/Paneless.Smoke -- --groups
 
 1. Set `<Version>` in `src/Paneless.App/Paneless.App.csproj`: the window title, installer and updates all read it.
 2. Add a section to `CHANGELOG.md`.
-3. Build: `powershell -File build.ps1`.
-   - It publishes self-contained for win-x64.
-   - It downloads the pinned scrcpy release and checks its SHA-256.
-   - It packs with `vpk` into `releases\`.
-4. Tag and push: `git tag v<version>` then `git push origin v<version>`. The *Release* workflow builds the installer on GitHub and attaches it to a draft release, together with `releases.win.json` and the `-full.nupkg` that automatic updates read. Check it, then publish it.
+3. Build:
+   - Windows: `powershell -File build.ps1` (publishes self-contained `win-x64`, downloads pinned scrcpy, packs Setup + Portable with `vpk` into `releases\`).
+   - Linux: `bash ./build-linux.sh` (publishes self-contained `linux-x64`, downloads pinned `scrcpy-linux-x86_64`, packs `.tar.gz` + AppImage with `vpk --channel linux` into `releases/`, emitting `PanelessApp-<ver>-linux-full.nupkg` and `releases.linux.json` without colliding with Windows assets).
+4. Tag and push: `git tag v<version>` then `git push origin v<version>`. The *Release* workflow builds both Windows (`windows-latest`) and Linux (`ubuntu-latest`) artifacts in parallel and attaches them to a draft release, together with `releases.win.json` / `releases.linux.json` and both `-full.nupkg` files that automatic updates read. Check it, then publish it.
    - Installed copies only see published releases, and only while the repository is public (GitHub doesn't serve a private repository's releases without a token).
 
-To update the bundled scrcpy, change `$ScrcpyVersion` and `$ScrcpySha256` in `build.ps1`, and check that the control protocol in `DeviceControl` still matches.
+To update the bundled scrcpy, change `$ScrcpyVersion` and `$ScrcpySha256` in `build.ps1` and `SCRCPY_VERSION` / `SCRCPY_SHA256` in `build-linux.sh`, and check that the control protocol in `DeviceControl` still matches.
 
 ## Style
 

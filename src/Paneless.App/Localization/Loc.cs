@@ -14,7 +14,13 @@ public static class Loc
     /// <summary>"en", "de" or "fr" (what is actually used).</summary>
     public static string Language { get; private set; } = "en";
 
-    public static readonly (string Code, string Name)[] Languages = [("", "Automatic (Windows language)"), ("en", "English"), ("de", "Deutsch"), ("fr", "Français")];
+    public static readonly (string Code, string Name)[] Languages =
+    [
+        ("", OperatingSystem.IsWindows() ? "Automatic (Windows language)" : "Automatic (system language)"),
+        ("en", "English"),
+        ("de", "Deutsch"),
+        ("fr", "Français"),
+    ];
 
     /// <summary>Picks the language: the setting, or Windows' display language when it's "" (automatic).</summary>
     public static void Init(string? setting)

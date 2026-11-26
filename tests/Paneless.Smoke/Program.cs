@@ -216,6 +216,19 @@ if (args.Contains("--groups"))
           && !DeviceHelperManager.ShouldPruneIdle(isWatch: false, isPinned: true, TimeSpan.FromHours(1), TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(60)),
         "DeviceHelperManager.ShouldPruneIdle stops idle helpers on both phones and watches unless pinned");
 
+    // 13. Unix SIGINT recording-stop support (ProcessSignals.Interrupt).
+    if (!OperatingSystem.IsWindows())
+    {
+        using var sleepProc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/sleep", "10")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!;
+        var interrupted = ProcessSignals.Interrupt(sleepProc, TimeSpan.FromSeconds(3));
+        if (!interrupted) { try { sleepProc.Kill(); } catch { } }
+        Check(interrupted && sleepProc.HasExited, "ProcessSignals.Interrupt stops a Unix child process cleanly with SIGINT");
+    }
+
     return okAll ? 0 : 1;
 }
 
@@ -591,6 +604,19 @@ if (args.Contains("--remote-apps"))
           "live shape resize fits display aspect ratio inside monitor work area and aligns to 8 px");
     Check(RemoteApp.ShortcutFileName("Chat: \"work\" / home?") == "Chat   work    home.lnk" && RemoteApp.ShortcutFileName("...") == "App.lnk"
           && RemoteApp.ShortcutFileName(new string('x', 200)).Length == 84, "shortcut file names are safe for Windows");
+    Check(RemoteApp.DesktopFileName("Chat: \"work\" / home?") == "Chat   work    home.desktop" && RemoteApp.DesktopFileName("...") == "App.desktop"
+          && RemoteApp.DesktopFileName(new string('x', 200)).Length == 88, "desktop file names are safe for Linux");
+    var execLine = DesktopEntry.FormatExec("/home/user/My Apps/Paneless.AppImage", "--open-app", "id with spaces");
+    Check(execLine == "\"/home/user/My Apps/Paneless.AppImage\" --open-app \"id with spaces\"", "DesktopEntry.FormatExec quotes paths and args with spaces");
+    var desktopText = DesktopEntry.Build("WhatsApp 100%", "Chat\non Pixel", execLine, "/tmp/icon.png", "Paneless.RemoteApp.1", "Utility;", autostart: true);
+    Check(desktopText.Contains("[Desktop Entry]\n") && !desktopText.Contains('\r')
+          && desktopText.Contains("Name=WhatsApp 100%\n")
+          && desktopText.Contains("Comment=Chat on Pixel\n")
+          && desktopText.Contains("Exec=" + execLine + "\n")
+          && desktopText.Contains("Icon=/tmp/icon.png\n")
+          && desktopText.Contains("StartupWMClass=Paneless.RemoteApp.1\n")
+          && desktopText.Contains("X-GNOME-Autostart-enabled=true\n"),
+          "DesktopEntry.Build renders clean LF-terminated Freedesktop desktop files");
 
     var listed = AdbClient.ParseLauncherApps("com.b.music\tMusic\r\nno application stand-in: x\ncom.a.chat\tChat\nbad line\ncom.c.empty\t\n");
     Check(listed.Count == 3 && listed[0].Name == "Chat" && listed.Any(x => x.Package == "com.c.empty" && x.Name == "com.c.empty"), "the helper's app list is read, other output ignored");

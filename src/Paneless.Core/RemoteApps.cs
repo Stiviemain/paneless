@@ -109,12 +109,17 @@ public sealed class RemoteApp
     }
 
     /// <summary>A file name for its shortcut ("WhatsApp.lnk"), without characters Windows doesn't allow.</summary>
-    public static string ShortcutFileName(string name)
+    public static string ShortcutFileName(string name) => SafeShortcutName(name, ".lnk");
+
+    /// <summary>A file name for a Linux desktop launcher ("WhatsApp.desktop").</summary>
+    public static string DesktopFileName(string name) => SafeShortcutName(name, ".desktop");
+
+    static string SafeShortcutName(string name, string ext)
     {
         var bad = new HashSet<char>(Path.GetInvalidFileNameChars().Concat(['<', '>', ':', '"', '/', '\\', '|', '?', '*']));
         var clean = new string(name.Select(c => bad.Contains(c) || char.IsControl(c) ? ' ' : c).ToArray()).Trim().TrimEnd('.');
         if (clean.Length == 0) clean = "App";
-        return (clean.Length > 80 ? clean[..80] : clean) + ".lnk";
+        return (clean.Length > 80 ? clean[..80] : clean) + ext;
     }
 }
 
@@ -144,10 +149,11 @@ public sealed class RemoteAppStore
         Changed?.Invoke();
     }
 
-    /// <summary>Where its icons live: id.png (the app's own) and id.ico (for the shortcut, with the Paneless badge).</summary>
+    /// <summary>Where its icons live: id.png (the app's own), id.ico (Windows shortcut), and id-badged.png (Linux shortcut).</summary>
     public static string IconDir => Path.Combine(AppPaths.DataDir, "remote-apps");
     public static string IconPng(string id) => Path.Combine(IconDir, id + ".png");
     public static string IconIco(string id) => Path.Combine(IconDir, id + ".ico");
+    public static string IconBadgedPng(string id) => Path.Combine(IconDir, id + "-badged.png");
 }
 
 /// <summary>An app with a launcher icon on a device, as the helper reports it.</summary>

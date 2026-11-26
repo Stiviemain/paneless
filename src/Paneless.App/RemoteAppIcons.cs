@@ -26,12 +26,13 @@ public static class RemoteAppIcons
         _cache.Remove(app.Id);
     }
 
-    /// <summary>Rewrites the shortcut icon from the saved app icon (e.g. after the name changed and it's a letter tile).</summary>
+    /// <summary>Rewrites the shortcut icons (.ico for Windows and 256 px badged .png for Linux) from the saved app icon.</summary>
     public static void WriteIco(RemoteApp app)
     {
         using var source = Load(app.Id, cached: false) ?? LetterTile(app.Name, 256);
         var frames = IcoSizes.Select(s => (s, Encode(Badged(source, s)))).ToList();
         File.WriteAllBytes(RemoteAppStore.IconIco(app.Id), IcoFile.FromPngs(frames));
+        File.WriteAllBytes(RemoteAppStore.IconBadgedPng(app.Id), frames[^1].Item2);
     }
 
     static readonly Dictionary<string, Bitmap?> _cache = new();
@@ -126,5 +127,6 @@ public static class RemoteAppIcons
         _cache.Remove(id);
         try { File.Delete(RemoteAppStore.IconPng(id)); } catch { }
         try { File.Delete(RemoteAppStore.IconIco(id)); } catch { }
+        try { File.Delete(RemoteAppStore.IconBadgedPng(id)); } catch { }
     }
 }

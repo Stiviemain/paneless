@@ -1,32 +1,59 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 
 namespace Paneless.App.Platform;
 
-/// <summary>Zero-polling Windows clipboard listener (AddClipboardFormatListener on a message-only window)
-/// plus direct CF_UNICODETEXT read/write helpers. No-op on non-Windows platforms.</summary>
+/// <summary>Clipboard listener plus direct plain-text read/write helpers:
+/// zero-polling AddClipboardFormatListener on Windows; wl-paste/wl-copy (Wayland) or xclip/xsel (X11) on Linux.</summary>
 public sealed class ClipboardWatcher : IDisposable
 {
     readonly object _gate = new();
     WinClipboard? _win;
+    LinuxClipboard? _linux;
     bool _disposed;
 
     public event Action<string>? TextChanged;
 
     public void Start()
     {
-        if (!OperatingSystem.IsWindows()) return;
         lock (_gate)
         {
-            if (_disposed || _win != null) return;
-            _win = new WinClipboard(text => TextChanged?.Invoke(text));
-            _win.Start();
+            if (_disposed) return;
+            if (OperatingSystem.IsWindows())
+            {
+                if (_win != null) return;
+                _win = new WinClipboard(text => TextChanged?.Invoke(text));
+                _win.Start();
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                _linux ??= new LinuxClipboard(text => TextChanged?.Invoke(text));
+            }
         }
     }
 
-    public static string? GetText() => OperatingSystem.IsWindows() ? WinClipboard.ReadUnicodeText() : null;
+    /// <summary>Enables or pauses background clipboard watching on Linux so idle sessions spawn zero subprocesses
+    /// when ClipboardSync is turned off.</summary>
+    public void SetWatching(bool active)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _linux ??= new LinuxClipboard(text => TextChanged?.Invoke(text));
+            _linux.SetWatching(active);
+        }
+    }
 
-    public static bool SetText(string text) => OperatingSystem.IsWindows() && WinClipboard.WriteUnicodeText(text);
+    public static string? GetText() =>
+        OperatingSystem.IsWindows() ? WinClipboard.ReadUnicodeText() :
+        OperatingSystem.IsLinux() ? LinuxClipboard.ReadText() : null;
+
+    public static bool SetText(string text) =>
+        OperatingSystem.IsWindows() ? WinClipboard.WriteUnicodeText(text) :
+        OperatingSystem.IsLinux() && LinuxClipboard.WriteText(text);
 
     public void Dispose()
     {
@@ -35,6 +62,8 @@ public sealed class ClipboardWatcher : IDisposable
             _disposed = true;
             if (OperatingSystem.IsWindows()) _win?.Dispose();
             _win = null;
+            _linux?.Dispose();
+            _linux = null;
         }
     }
 }
@@ -197,5 +226,217 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
     {
         var h = _hwnd;
         if (h != 0) PostMessage(h, WM_CLOSE, 0, 0);
+    }
+}
+
+sealed class LinuxClipboard(Action<string> onChanged) : IDisposable
+{
+    enum Backend { None, Wayland, Xclip, Xsel }
+
+    const int MaxChars = 256 * 1024;
+    static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    static readonly Lazy<(Backend Kind, string ReadTool, string WriteTool)> Tools = new(DetectBackend);
+
+    readonly object _gate = new();
+    CancellationTokenSource? _cts;
+    Process? _watchProc;
+    bool _watching;
+    bool _disposed;
+    string _lastSeen = "";
+
+    static (Backend, string, string) DetectBackend()
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            var paste = FindTool("wl-paste");
+            var copy = FindTool("wl-copy");
+            if (paste != null && copy != null) return (Backend.Wayland, paste, copy);
+        }
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+        {
+            if (FindTool("xclip") is { } xclip) return (Backend.Xclip, xclip, xclip);
+            if (FindTool("xsel") is { } xsel) return (Backend.Xsel, xsel, xsel);
+        }
+        return (Backend.None, "", "");
+    }
+
+    static string? FindTool(string name)
+    {
+        foreach (var dir in new[] { "/usr/bin", "/usr/local/bin" })
+        {
+            var p = Path.Combine(dir, name);
+            if (File.Exists(p)) return p;
+        }
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p = Path.Combine(dir, name);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    public static string? ReadText()
+    {
+        var (kind, tool, _) = Tools.Value;
+        if (kind == Backend.None) return null;
+        var psi = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        };
+        if (kind == Backend.Wayland) { psi.ArgumentList.Add("--no-newline"); psi.ArgumentList.Add("--type"); psi.ArgumentList.Add("text/plain"); }
+        else if (kind == Backend.Xclip) { psi.ArgumentList.Add("-selection"); psi.ArgumentList.Add("clipboard"); psi.ArgumentList.Add("-o"); }
+        else { psi.ArgumentList.Add("--clipboard"); psi.ArgumentList.Add("--output"); }
+
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p == null) return null;
+            var readTask = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(1500))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+            if (p.ExitCode != 0) return null;
+            var text = readTask.Wait(500) ? readTask.Result : null;
+            return !string.IsNullOrEmpty(text) && text.Length <= MaxChars ? text : null;
+        }
+        catch { return null; }
+    }
+
+    public static bool WriteText(string text)
+    {
+        var (kind, _, tool) = Tools.Value;
+        if (kind == Backend.None) return false;
+        // Never redirect stdout/stderr here: wl-copy/xclip/xsel fork a background selection owner that inherits pipes.
+        var psi = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            StandardInputEncoding = Utf8NoBom,
+        };
+        if (kind == Backend.Wayland) { psi.ArgumentList.Add("--type"); psi.ArgumentList.Add("text/plain"); }
+        else if (kind == Backend.Xclip) { psi.ArgumentList.Add("-selection"); psi.ArgumentList.Add("clipboard"); psi.ArgumentList.Add("-i"); }
+        else { psi.ArgumentList.Add("--clipboard"); psi.ArgumentList.Add("--input"); }
+
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p == null) return false;
+            p.StandardInput.Write(text);
+            p.StandardInput.Close();
+            if (!p.WaitForExit(1500)) return false;
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    public void SetWatching(bool active)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _watching == active) return;
+            _watching = active;
+            StopLoopLocked();
+            if (!active || Tools.Value.Kind == Backend.None) return;
+            _lastSeen = ReadText() ?? "";
+            _cts = new CancellationTokenSource();
+            var ct = _cts.Token;
+            if (Tools.Value.Kind == Backend.Wayland)
+                _ = Task.Run(() => WatchWaylandAsync(ct), ct);
+            else
+                _ = Task.Run(() => PollX11Async(ct), ct);
+        }
+    }
+
+    async Task WatchWaylandAsync(CancellationToken ct)
+    {
+        var (_, tool, _) = Tools.Value;
+        while (!ct.IsCancellationRequested)
+        {
+            Process? proc = null;
+            try
+            {
+                var psi = new ProcessStartInfo(tool)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                psi.ArgumentList.Add("--type");
+                psi.ArgumentList.Add("text/plain");
+                psi.ArgumentList.Add("--watch");
+                psi.ArgumentList.Add("sh");
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add("echo __PANELESS_CLIP__");
+                proc = Process.Start(psi);
+                lock (_gate) _watchProc = proc;
+                if (proc == null) break;
+
+                while (!ct.IsCancellationRequested && await proc.StandardOutput.ReadLineAsync(ct) is { } line)
+                {
+                    if (!line.Contains("__PANELESS_CLIP__", StringComparison.Ordinal)) continue;
+                    var text = ReadText();
+                    if (!string.IsNullOrEmpty(text) && text != _lastSeen)
+                    {
+                        _lastSeen = text;
+                        try { onChanged(text); } catch { }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch { }
+            finally
+            {
+                lock (_gate) { if (_watchProc == proc) _watchProc = null; }
+                try { if (proc is { HasExited: false }) proc.Kill(entireProcessTree: true); } catch { }
+                proc?.Dispose();
+            }
+            try { await Task.Delay(1500, ct); } catch { break; }
+        }
+    }
+
+    async Task PollX11Async(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(1000, ct);
+                var text = ReadText();
+                if (!string.IsNullOrEmpty(text) && text != _lastSeen)
+                {
+                    _lastSeen = text;
+                    try { onChanged(text); } catch { }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch { }
+        }
+    }
+
+    void StopLoopLocked()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        try { if (_watchProc is { HasExited: false }) _watchProc.Kill(entireProcessTree: true); } catch { }
+        _watchProc = null;
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _watching = false;
+            StopLoopLocked();
+        }
     }
 }

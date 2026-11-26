@@ -1,15 +1,17 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Paneless.Core;
 
 namespace Paneless.App.Platform;
 
-/// <summary>A Windows notification ("toast"), e.g. for alerts. Uses a short-lived notification-area entry,
-/// which Windows 10/11 turn into a normal notification. Does nothing on macOS/Linux (alerts still show in Paneless).</summary>
+/// <summary>Desktop notifications ("toast"), e.g. for alerts. Uses Shell_NotifyIcon on Windows and notify-send on Linux.</summary>
 public static class Toast
 {
     public static void Show(string title, string text)
     {
         if (OperatingSystem.IsWindows()) WinToast.Show(title, text);
+        else if (OperatingSystem.IsLinux()) LinuxToast.Show(title, text);
     }
 }
 
@@ -73,4 +75,71 @@ static class WinToast
     }
 
     static string Trim(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
+}
+
+static class LinuxToast
+{
+    static readonly string? NotifySend = FindTool("notify-send");
+    static readonly object IconGate = new();
+    static string? _iconPath;
+
+    static string? FindTool(string name)
+    {
+        foreach (var dir in new[] { "/usr/bin", "/usr/local/bin" })
+        {
+            var p = Path.Combine(dir, name);
+            if (File.Exists(p)) return p;
+        }
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var p = Path.Combine(dir, name);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    static string? EnsureIcon()
+    {
+        lock (IconGate)
+        {
+            if (_iconPath != null && File.Exists(_iconPath)) return _iconPath;
+            try
+            {
+                Directory.CreateDirectory(AppPaths.LogDir);
+                var path = Path.Combine(AppPaths.LogDir, "paneless-icon.png");
+                if (!File.Exists(path))
+                {
+                    using var src = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Paneless/Assets/Paneless.png"));
+                    using var dst = File.Create(path);
+                    src.CopyTo(dst);
+                }
+                _iconPath = path;
+                return path;
+            }
+            catch { return null; }
+        }
+    }
+
+    public static void Show(string title, string text)
+    {
+        if (NotifySend == null) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(NotifySend)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add("--app-name=Paneless");
+                if (EnsureIcon() is { } icon) psi.ArgumentList.Add("--icon=" + icon);
+                psi.ArgumentList.Add("--");
+                psi.ArgumentList.Add(title);
+                psi.ArgumentList.Add(text);
+                using var p = Process.Start(psi);
+            }
+            catch { /* a notification is a nicety */ }
+        });
+    }
 }

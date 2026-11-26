@@ -211,7 +211,13 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
 
     public ObservableCollection<RemoteAppItem> Items { get; } = new();
     public bool IsEmpty => Items.Count == 0;
-    public bool CanCreateShortcuts => OperatingSystem.IsWindows();
+    public bool CanCreateShortcuts => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+    public string ShortcutHint => OperatingSystem.IsWindows()
+        ? Loc.T("Opens this app straight from Windows, with its own icon (a small Paneless logo in the corner shows where it comes from). Paneless starts by itself in the notification area if it isn’t running.")
+        : Loc.T("Opens this app straight from your desktop or application menu, with its own icon (a small Paneless logo in the corner shows where it comes from). Paneless starts by itself in the notification area if it isn’t running.");
+    public string MenuShortcutLabel => OperatingSystem.IsWindows()
+        ? Loc.T("In the Start menu")
+        : Loc.T("In the application menu");
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(RemoveCommand), nameof(ShortcutCommand), nameof(ForgetPlaceCommand), nameof(ReloadIconCommand), nameof(ExportSelectedCommand))]
@@ -347,8 +353,14 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     {
         var item = Selected!;
         var app = item.App;
-        if (!OperatingSystem.IsWindows()) { Say(Loc.T("Shortcuts work on Windows for now."), StatusKind.Warn); return; }
-        if (!OnDesktop && !InStartMenu) { Say(Loc.T("Tick where the shortcut should go: the desktop, the Start menu or both."), StatusKind.Warn); return; }
+        if (!CanCreateShortcuts) { Say(Loc.T("Shortcuts work on Windows and Linux for now."), StatusKind.Warn); return; }
+        if (!OnDesktop && !InStartMenu)
+        {
+            Say(OperatingSystem.IsWindows()
+                ? Loc.T("Tick where the shortcut should go: the desktop, the Start menu or both.")
+                : Loc.T("Tick where the shortcut should go: the desktop, the application menu or both."), StatusKind.Warn);
+            return;
+        }
         if (_s.Demo) { Say(Loc.T("Demo mode: nothing was changed."), StatusKind.Ok); return; }
         try
         {
@@ -356,24 +368,53 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
             else RemoteAppIcons.WriteIco(app);   // the name (letter tile) may have changed
             foreach (var old in app.Shortcuts) { try { File.Delete(old); } catch { } }
             app.Shortcuts.Clear();
-            var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Paneless.exe");
-            var file = RemoteApp.ShortcutFileName(app.Name);
+            var exe = AppPaths.ExecutablePath;
             var description = Loc.F("{0} on {1}, opened with Paneless", app.Name, _main.DeviceNameFor(app));
-            var folders = new List<string>();
-            if (OnDesktop) folders.Add(Platform.ShellLinks.DesktopFolder);
-            if (InStartMenu) folders.Add(Platform.ShellLinks.StartMenuFolder);
-            foreach (var folder in folders)
+            if (OperatingSystem.IsWindows())
             {
-                var path = Path.Combine(folder, file);
-                Platform.ShellLinks.CreateShortcut(path, exe, "--open-app " + app.Id, RemoteAppStore.IconIco(app.Id), description, AppUserModelId(app));
-                app.Shortcuts.Add(path);
+                var file = RemoteApp.ShortcutFileName(app.Name);
+                var folders = new List<string>();
+                if (OnDesktop) folders.Add(Platform.ShellLinks.DesktopFolder);
+                if (InStartMenu) folders.Add(Platform.ShellLinks.StartMenuFolder);
+                foreach (var folder in folders)
+                {
+                    var path = Path.Combine(folder, file);
+                    Platform.ShellLinks.CreateShortcut(path, exe, "--open-app " + app.Id, RemoteAppStore.IconIco(app.Id), description, AppUserModelId(app));
+                    app.Shortcuts.Add(path);
+                }
+            }
+            else
+            {
+                var iconPng = RemoteAppStore.IconBadgedPng(app.Id);
+                string[] openArgs = ["--open-app", app.Id];
+                if (OnDesktop)
+                {
+                    var path = Path.Combine(Platform.LinuxShortcuts.DesktopFolder, RemoteApp.DesktopFileName(app.Name));
+                    Platform.LinuxShortcuts.CreateShortcut(path, exe, openArgs, iconPng, app.Name, description, AppUserModelId(app));
+                    app.Shortcuts.Add(path);
+                }
+                if (InStartMenu)
+                {
+                    var path = Path.Combine(Platform.LinuxShortcuts.ApplicationsFolder, $"paneless-app-{app.Id}.desktop");
+                    Platform.LinuxShortcuts.CreateShortcut(path, exe, openArgs, iconPng, app.Name, description, AppUserModelId(app));
+                    app.Shortcuts.Add(path);
+                }
             }
             Save();
             item.Changed();
             OnPropertyChanged(nameof(SelectedShortcutLabel));
-            Say(OnDesktop && InStartMenu ? Loc.F("Shortcuts for {0} are on the desktop and in the Start menu (folder “Paneless Remote apps”).", app.Name)
-                : OnDesktop ? Loc.F("A shortcut for {0} is on the desktop.", app.Name)
-                : Loc.F("A shortcut for {0} is in the Start menu (folder “Paneless Remote apps”).", app.Name), StatusKind.Ok);
+            if (OperatingSystem.IsWindows())
+            {
+                Say(OnDesktop && InStartMenu ? Loc.F("Shortcuts for {0} are on the desktop and in the Start menu (folder “Paneless Remote apps”).", app.Name)
+                    : OnDesktop ? Loc.F("A shortcut for {0} is on the desktop.", app.Name)
+                    : Loc.F("A shortcut for {0} is in the Start menu (folder “Paneless Remote apps”).", app.Name), StatusKind.Ok);
+            }
+            else
+            {
+                Say(OnDesktop && InStartMenu ? Loc.F("Shortcuts for {0} are on the desktop and in the application menu.", app.Name)
+                    : OnDesktop ? Loc.F("A shortcut for {0} is on the desktop.", app.Name)
+                    : Loc.F("A shortcut for {0} is in the application menu.", app.Name), StatusKind.Ok);
+            }
         }
         catch (Exception ex) { Say(Loc.T("Couldn't create the shortcut: ") + ex.Message, StatusKind.Error); }
     }

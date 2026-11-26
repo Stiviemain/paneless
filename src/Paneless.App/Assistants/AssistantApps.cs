@@ -34,7 +34,9 @@ public static class AssistantApps
             Loc.T("Adds Paneless to Cursor’s global MCP settings (~/.cursor/mcp.json). Restart Cursor or reload MCP servers afterwards."),
             true, Loc.T("Add to Cursor"), JsonSettings),
         new("other", Loc.T("Other MCP apps (VS Code, LM Studio, …)"),
-            Loc.T("Most MCP apps accept these settings in their MCP config (command: Paneless.exe, args: [\"--mcp\"]). In VS Code, use Ctrl+Shift+P › “MCP: Add Server” instead of pasting into .vscode/mcp.json (which uses \"servers\" instead of \"mcpServers\")."),
+            OperatingSystem.IsWindows()
+                ? Loc.T("Most MCP apps accept these settings in their MCP config (command: Paneless.exe, args: [\"--mcp\"]). In VS Code, use Ctrl+Shift+P › “MCP: Add Server” instead of pasting into .vscode/mcp.json (which uses \"servers\" instead of \"mcpServers\").")
+                : Loc.T("Most MCP apps accept these settings in their MCP config (command: Paneless, args: [\"--mcp\"]). In VS Code, use Ctrl+Shift+P › “MCP: Add Server” instead of pasting into .vscode/mcp.json (which uses \"servers\" instead of \"mcpServers\")."),
             false, "", JsonSettings),
     ];
 

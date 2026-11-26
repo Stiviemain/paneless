@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.0.0-beta.2: builds the Windows installer and attaches it to a draft release.
+# Push a tag like v1.0.0-beta.8: builds Windows + Linux installers and attaches them to a draft release.
 # Check the draft on GitHub, then publish it.
 on:
   push:
@@ -13,8 +13,10 @@ permissions:
   attestations: write
 
 jobs:
-  release:
+  build-windows:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.collect.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -22,40 +24,118 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Build installer
+      - name: Build Windows installer
         shell: powershell
         run: .\build.ps1
 
-      - name: Collect files and checksums
-        id: files
+      - name: Stage Windows artifacts
+        id: collect
         shell: pwsh
         run: |
           $version = ([xml](Get-Content -Raw src/Paneless.App/Paneless.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ("v$version" -ne "${{ github.ref_name }}" -and "${{ github.event_name }}" -eq 'push') { throw "Tag ${{ github.ref_name }} doesn't match <Version> $version" }
-          New-Item -ItemType Directory dist | Out-Null
-          Copy-Item releases/PanelessApp-win-Setup.exe "dist/Paneless-$version-Setup.exe"
-          Copy-Item releases/PanelessApp-win-Portable.zip "dist/Paneless-$version-Portable.zip"
+          New-Item -ItemType Directory dist-win | Out-Null
+          Copy-Item releases/PanelessApp-win-Setup.exe "dist-win/Paneless-$version-Setup.exe"
+          Copy-Item releases/PanelessApp-win-Portable.zip "dist-win/Paneless-$version-Portable.zip"
           # Files for automatic updates (Paneless reads them from the newest release); keep their names.
-          Copy-Item releases/releases.win.json dist/
-          Copy-Item "releases/PanelessApp-$version-full.nupkg" dist/
-          if (Test-Path releases/RELEASES) { Copy-Item releases/RELEASES dist/ }
+          Copy-Item releases/releases.win.json dist-win/
+          Copy-Item "releases/PanelessApp-$version-full.nupkg" dist-win/
+          if (Test-Path releases/RELEASES) { Copy-Item releases/RELEASES dist-win/ }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist-win
+          path: dist-win/*
+
+  build-linux:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.collect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build Linux AppImage and tarball
+        run: bash ./build-linux.sh
+
+      - name: Stage Linux artifacts
+        id: collect
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content -Raw src/Paneless.App/Paneless.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ("v$version" -ne "${{ github.ref_name }}" -and "${{ github.event_name }}" -eq 'push') { throw "Tag ${{ github.ref_name }} doesn't match <Version> $version" }
+          New-Item -ItemType Directory dist-linux | Out-Null
+          Copy-Item releases/PanelessApp.AppImage "dist-linux/Paneless-$version-linux-x64.AppImage"
+          Copy-Item "releases/Paneless-$version-linux-x64.tar.gz" dist-linux/
+          # Files for automatic updates (Paneless reads them from the newest release); keep their names.
+          Copy-Item releases/releases.linux.json dist-linux/
+          Copy-Item "releases/PanelessApp-$version-linux-full.nupkg" dist-linux/
+          if (Test-Path releases/RELEASES-linux) { Copy-Item releases/RELEASES-linux dist-linux/ }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dist-linux
+          path: dist-linux/*
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist-win
+          path: staged/win
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist-linux
+          path: staged/linux
+
+      - name: Combine artifacts, verify uniqueness, and compute checksums
+        id: files
+        shell: pwsh
+        run: |
+          $version = "${{ needs.build-windows.outputs.version }}"
+          New-Item -ItemType Directory dist | Out-Null
+          foreach ($src in (Get-ChildItem staged/win), (Get-ChildItem staged/linux)) {
+            foreach ($f in $src) {
+              $dest = Join-Path dist $f.Name
+              if (Test-Path $dest) { throw "Duplicate release asset name: $($f.Name)" }
+              Copy-Item $f.FullName $dest
+            }
+          }
           $hashes = @{}
-          Get-ChildItem dist | ForEach-Object {
+          Get-ChildItem dist | Sort-Object Name | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             $hashes[$_.Name] = $h
             "{0}  {1}" -f $h, $_.Name
           } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+
           $setupName = "Paneless-$version-Setup.exe"
           $portName  = "Paneless-$version-Portable.zip"
+          $appImgName = "Paneless-$version-linux-x64.AppImage"
+          $tarName    = "Paneless-$version-linux-x64.tar.gz"
           $runUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
           # Release notes: this version's section of CHANGELOG.md
           $log = Get-Content -Raw CHANGELOG.md
           $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version)) .*?\r?\n(.*?)(?=^## |\z)")
           $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "See CHANGELOG.md." }
-          $notes += "`n`n**Install:** download ``$setupName`` and run it (Windows 10/11, no admin rights). There is also a portable zip (``$portName``)."
+          $notes += "`n`n**Install:**"
+          $notes += "`n- **Windows (10/11):** download ``$setupName`` and run it (no admin rights). There is also a portable zip (``$portName``)."
+          $notes += "`n- **Linux (x86_64):** download ``$appImgName``, ``chmod +x`` it and run it (supports automatic updates). There is also a portable tarball (``$tarName``)."
           $notes += "`n`n**Verification:** Built publicly from this commit by [GitHub Actions]($runUrl) with GitHub build provenance attestations (``gh attestation verify``)."
           $notes += "`n- ``$setupName``: SHA-256 ``$($hashes[$setupName])`` · [VirusTotal](https://www.virustotal.com/gui/file/$($hashes[$setupName]))"
           $notes += "`n- ``$portName``: SHA-256 ``$($hashes[$portName])`` · [VirusTotal](https://www.virustotal.com/gui/file/$($hashes[$portName]))"
+          $notes += "`n- ``$appImgName``: SHA-256 ``$($hashes[$appImgName])`` · [VirusTotal](https://www.virustotal.com/gui/file/$($hashes[$appImgName]))"
+          $notes += "`n- ``$tarName``: SHA-256 ``$($hashes[$tarName])`` · [VirusTotal](https://www.virustotal.com/gui/file/$($hashes[$tarName]))"
           Set-Content notes.md $notes -Encoding utf8
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -65,6 +145,8 @@ jobs:
           subject-path: |
             dist/Paneless-*-Setup.exe
             dist/Paneless-*-Portable.zip
+            dist/Paneless-*-linux-x64.AppImage
+            dist/Paneless-*-linux-x64.tar.gz
 
       - name: Draft release
         shell: pwsh

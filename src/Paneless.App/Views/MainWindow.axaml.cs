@@ -500,7 +500,7 @@ public partial class MainWindow : Window
                         if (!File.Exists(RemoteAppStore.IconIco(app.Id))) RemoteAppIcons.WriteIco(app);
                         var ico = RemoteAppStore.IconIco(app.Id);
                         ShellLinks.SetWindowIcon(h, ico);
-                        var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Paneless.exe");
+                        var exe = AppPaths.ExecutablePath;
                         ShellLinks.SetWindowIdentity(h, RemoteAppsViewModel.AppUserModelId(app), $"\"{exe}\" --open-app {app.Id}", app.Name, ico);
                     }
                     catch { /* cosmetic: the app works without it */ }
@@ -541,7 +541,7 @@ public partial class MainWindow : Window
         var why = await Vm.OpenRemoteAppByIdAsync(id);
         if (why == null) return;
         if (IsVisible) { Vm.Page = "RemoteApps"; return; }
-        if (OperatingSystem.IsWindows()) Toast.Show("Paneless", why);
+        Toast.Show("Paneless", why);
     }
 
     /// <summary>A shortcut asked to mirror a device (Paneless may have just started hidden).</summary>
@@ -621,7 +621,7 @@ public partial class MainWindow : Window
         var path = file?.TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return null;
 
-        var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Paneless.exe");
+        var exe = AppPaths.ExecutablePath;
         if (OperatingSystem.IsWindows()) exe = Platform.Win32.GetShortPath(exe);
         var content = choice.Exporter.Export(entries, exe, choice.DisplayMode, choice.RootFolder);
         await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));

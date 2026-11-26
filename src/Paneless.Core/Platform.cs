@@ -19,6 +19,21 @@ public static class AppPaths
 
     public static string LogDir => Path.Combine(Path.GetTempPath(), "paneless");
 
+    /// <summary>The path to re-launch Paneless itself (on Linux inside an AppImage, Environment.ProcessPath points
+    /// inside a temporary FUSE mount that vanishes on exit, so prefer $APPIMAGE when present).</summary>
+    public static string ExecutablePath
+    {
+        get
+        {
+            if (OperatingSystem.IsLinux()
+                && Environment.GetEnvironmentVariable("APPIMAGE") is { Length: > 0 } appImage
+                && File.Exists(appImage))
+                return appImage;
+            return Environment.ProcessPath
+                ?? Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Paneless.exe" : "Paneless");
+        }
+    }
+
     /// <summary>Creates the data folder.</summary>
     public static void EnsureDataDir() => Directory.CreateDirectory(DataDir);
 }

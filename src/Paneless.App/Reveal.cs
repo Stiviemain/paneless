@@ -21,7 +21,9 @@ public static class Reveal
         try
         {
             Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+            else if (OperatingSystem.IsMacOS()) Process.Start("open", dir);
+            else Process.Start("xdg-open", dir);
         }
         catch { }
     }

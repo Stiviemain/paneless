@@ -187,7 +187,7 @@ public sealed partial class AssistantsViewModel : ObservableObject
 
     /// <summary>The program assistants start. Demo mode shows a stand-in, so screenshots don't show a real user folder.</summary>
     string Exe => _s.Demo ? @"C:\Users\you\AppData\Local\PanelessApp\current\Paneless.exe"
-        : Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Paneless.exe");
+        : AppPaths.ExecutablePath;
 
     public IReadOnlyList<AssistantApp> Apps => AssistantApps.All;
 

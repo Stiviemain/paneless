@@ -409,6 +409,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ObservableCollection<SettingRow> QualityRows { get; }
     public bool AutostartSupported => Platform.Autostart.IsSupported;
+    public string StartWithSystemLabel => OperatingSystem.IsWindows()
+        ? Loc.T("Start Paneless with Windows (in the notification area)")
+        : Loc.T("Start Paneless when you log in (in the notification area)");
 
     public bool ScreenOff
     {

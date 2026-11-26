@@ -81,10 +81,10 @@
             <StackPanel Spacing="10">
               <TextBlock Classes="heading" Text="{l:T 'Shortcut'}" />
               <TextBlock Classes="dim" TextWrapping="Wrap"
-                         Text="{l:T 'Opens this app straight from Windows, with its own icon (a small Paneless logo in the corner shows where it comes from). Paneless starts by itself in the notification area if it isn’t running.'}" />
+                         Text="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ShortcutHint}" />
               <StackPanel Orientation="Horizontal" Spacing="18">
                 <CheckBox Content="{l:T 'On the desktop'}" IsChecked="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OnDesktop}" />
-                <CheckBox Content="{l:T 'In the Start menu'}" IsChecked="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).InStartMenu}" />
+                <CheckBox Content="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).MenuShortcutLabel}" IsChecked="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).InStartMenu}" />
               </StackPanel>
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Button Content="{Binding ShortcutButton}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ShortcutCommand}"

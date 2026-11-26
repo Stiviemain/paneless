@@ -32,7 +32,7 @@ public partial class App : Application
         {
             Log(e.Exception);
             e.Handled = true;
-            vm()?.Report(Localization.Loc.F("Something went wrong: {0} (details in %TEMP%\\paneless\\errors.log)", e.Exception.Message), StatusKind.Error);
+            vm()?.Report(Localization.Loc.F("Something went wrong: {0} (details in {1})", e.Exception.Message, Path.Combine(Paneless.Core.AppPaths.LogDir, "errors.log")), StatusKind.Error);
         };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) Log(ex); };
@@ -203,9 +203,10 @@ public partial class App : Application
         UpdateMirrorMenu();
         vm.DevicesChanged += UpdateMirrorMenu;
 
+        var iconAsset = OperatingSystem.IsWindows() ? "avares://Paneless/Assets/Paneless.ico" : "avares://Paneless/Assets/Paneless.png";
         var tray = new TrayIcon
         {
-            Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Paneless/Assets/Paneless.ico"))),
+            Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri(iconAsset))),
             ToolTipText = "Paneless",
             Menu = menu,
             IsVisible = true,
