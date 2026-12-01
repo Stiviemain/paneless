@@ -1,6 +1,6 @@
 # Paneless User Guide
 
-Detailed setup, quick-action cheat sheet, full feature reference, Remote apps, Devolutions RDM export, and AI assistant (MCP) configuration for [Paneless](../README.md).
+Detailed setup, quick-action cheat sheet, full feature reference, Remote apps, Browser tabs, Devolutions RDM export, and AI assistant (MCP) configuration for [Paneless](../README.md).
 
 ## Contents
 
@@ -17,16 +17,18 @@ Detailed setup, quick-action cheat sheet, full feature reference, Remote apps, D
   - [Overviews](#overviews)
   - [Around the app](#around-the-app)
 - [Remote apps](#remote-apps)
-- [Remote tools (RDM)](#remote-tools-rdm)
+- [Browser tabs & remote tools](#browser-tabs--remote-tools)
 - [AI assistants (MCP)](#ai-assistants-mcp)
 
 ---
 
 ## First use
 
+Paneless includes an interactive 4-step **Setup guide** on first launch (and anytime via the **`?`** button in the header or **Settings › About & support › Open setup guide…**) with brand-specific walkthroughs for **Pixel & Stock Android**, **Samsung Galaxy**, **Xiaomi, Redmi & POCO (HyperOS/MIUI)**, **OnePlus, OPPO & Realme**, and **Wear OS watches**.
+
 On each device, once:
 
-1. Open **Settings › About phone** and tap **Build number** 7 times to unlock developer options.
+1. Open **Settings › About phone** and tap **Build number** 7 times (or follow the steps shown for your brand in the Setup guide) to unlock developer options.
 2. Choose how you want to connect:
    - **Over USB (Android 5+):** under **Settings › System › Developer options**, turn on **USB debugging**, plug the device into your PC, and tap **Allow** on the prompt. You can also right-click the device › **Device utilities › Switch to Wi-Fi** to unplug the cable afterwards (also works on Android 10 and older).
    - **Over Wi-Fi (Android 11+):** under **Developer options**, turn on **Wireless debugging**, then in Paneless click **+ Add device › Pair with a code**, tap **Pair device with pairing code** on the device, and enter the 6-digit code.
@@ -52,7 +54,9 @@ From then on, plugged-in USB devices appear immediately, and paired Wi-Fi device
 | Restart devices every night | **Automation › Scheduled tasks › + New** |
 | Get told about low batteries or crashes | **Automation › Alerts** |
 | Use an Android app like a PC program | **Remote apps › Add an app…**, then **Open** or **Create shortcut** |
-| Open devices or Remote apps as tabs in RDM | Right-click a device / group (or on **Remote apps**) › **Export for remote tools…** |
+| Open devices or Remote apps in a browser tab | Right-click a device › **Displays & camera › Mirror in browser** (or on **Remote apps › Open in browser**) |
+| Export bookmarks or RDM connections | Right-click a device / group (or on **Remote apps**) › **Export connections…** |
+| Open the brand-specific Setup guide | Click **`?`** in the header (or **Settings › About & support › Open setup guide…**) |
 | Browse files and photos on a device | Right-click › **Files & photos…** (or **Tools › Files & photos…**) |
 | Toggle Dark mode, DND, Auto-brightness, volume or media | Right-click › **Quick controls & media…** (or **Tools › Quick controls & media…**) |
 | Sync clipboard, photos or 2FA codes | **Device settings › Sync & files** (or **Group settings…**), pick the sync options you want |
@@ -71,14 +75,14 @@ From then on, plugged-in USB devices appear immediately, and paired Wi-Fi device
 
 ## Where your data is
 
-On Windows, configuration lives in `%LOCALAPPDATA%\Paneless`:
+Configuration lives in `%LOCALAPPDATA%\Paneless` on Windows (or `$XDG_CONFIG_HOME/paneless`, typically `~/.config/paneless`, on Linux):
 
 - `known-devices.json`, `settings.json`, `groups.json`, `profiles.json`, `scripts.json`, `keymaps.json`
 - `recipes.json`, `schedules.json`, `alerts.json`
 - `remote-apps.json`, and the apps' icons in `remote-apps\`
-- `unlock-codes.json`, encrypted with Windows DPAPI
+- `unlock-codes.json` (encrypted with Windows DPAPI on Windows, or Secret Service / `secret-tool` on Linux)
 
-Screenshots and recordings go to `Documents\Paneless`. Auto-downloaded device photos and screenshots go to `Documents\Paneless\Media\<Device>`. Logs, including what AI assistants did (`assistant-activity.log`), `on-connect.log`, `errors.log`, and per-mirror logs, are in `%TEMP%\paneless`.
+Screenshots and recordings go to `Documents\Paneless` (`~/Documents/Paneless`). Auto-downloaded device photos and screenshots go to `Documents\Paneless\Media\<Device>`. Logs, including what AI assistants did (`assistant-activity.log`), `on-connect.log`, `errors.log`, and per-mirror logs, are in `%TEMP%\paneless` on Windows (`/tmp/paneless` on Linux).
 
 ---
 
@@ -95,6 +99,7 @@ Screenshots and recordings go to `Documents\Paneless`. Auto-downloaded device ph
 ### Mirroring
 
 - One click (or double-click, or Enter) to mirror one or many devices.
+- **Auto-reconnect after Wi-Fi drops:** mirrors, second screens, Remote apps, and embedded tabs detect wireless drops and stalled connections instead of hanging on a black screen, and automatically reopen in place once the device comes back on the network.
 - Keep the device's own screen off while mirroring, keep it awake, optionally lock it when the last mirror closes, play its audio on the PC, keep the window on top.
 - **Settings per device or per group:** max size, video codec (H.264, H.265, AV1), bit rate and frame-rate limit.
 - **Auto-unlock:** a saved PIN or password is entered when you mirror a locked device. Swipe patterns aren't supported.
@@ -114,7 +119,7 @@ Screenshots and recordings go to `Documents\Paneless`. Auto-downloaded device ph
 
 Zero Android app installed:
 
-- **Files & photos browser:** browse folders with EXIF-aware photo and video thumbnails, drag and drop files directly to upload (or download with a double-click), and optionally auto-download new photos and screenshots straight to `Documents\Paneless\Media\<Device>`.
+- **Files & photos browser:** an Explorer-style dual-pane file manager with a Quick access sidebar (Downloads, Pictures, Screenshots, Camera, Documents, Movies, Music, Recordings), live internal storage meter, clickable breadcrumbs + `Ctrl+L` path bar, Details and Grid views, column sorting, live folder filter (`Ctrl+F`), and hidden-files toggle. Select multiple items to **Cut**, **Copy**, **Paste**, **Rename** (`F2`), create folders (`Ctrl+Shift+N`), drag and drop onto the window or directly into folders, recursively upload or download entire folders, and monitor a live determinate transfer progress bar with MB/s speed and **Cancel**—plus EXIF-aware thumbnails and optional auto-download of new photos and screenshots straight into `Documents\Paneless\Media\<Device>`.
 - **Always-on clipboard sync** *(opt-in per device or group)*: instant two-way text clipboard sync between Windows and Android without mirroring open.
 - **Quick controls & media:** toggle Dark mode, Do Not Disturb, Auto-rotate, Auto-brightness, Wi-Fi and Bluetooth, adjust live brightness and volume sliders, and control Now Playing media.
 - **Locate device:** blink the flashlight, vibrate and chime a misplaced device from the Devices or Wall menu.
@@ -178,8 +183,9 @@ Use Android apps like programs on your PC, the way Windows' RemoteApp works over
 
 - **One window per app.** It runs on a separate virtual screen of the device, so the device's own screen is left alone (and can stay off). Right-click in the window goes back.
 - **Looks like the app:** the window and its taskbar button have the app's name and icon. Pin it to the taskbar like any program.
-- **Shortcuts** use the app's icon with a small Paneless logo in the corner, so you can tell where they come from. They start Paneless by itself (in the notification area) if it isn't running, and keep working when the device's IP address changes or Paneless updates.
-- **Remembers its window:** size and place, per app. Choose a phone or tablet shape, or your own size — **Window shape** and **UI scale** (`65 %`–`150 %`) apply live while the app is open.
+- **Shortcuts & launch HUD:** use the app's icon with a small Paneless logo in the corner (`.lnk` on Windows, `.desktop` on Linux), so you can tell where they come from. They start Paneless by itself (with a compact floating status pill while connecting and unlocking), poll faster on cold start, and keep working when the device's IP address changes or Paneless updates.
+- **Desktop window or browser tab + PC audio:** set **Open with** (`Desktop window` or `Browser tab`) per app and toggle **Audio** (`Play on this PC`, Android 11+) live while the app is open.
+- **Remembers its window:** size and place, per app (fitted automatically to your monitor's work area on first open). Choose a phone or tablet shape, or your own size — **Window shape** and **UI scale** (`65 %`–`150 %`) apply live while the app is open.
 - **PC keyboard only:** Android's on-screen keyboard stays out of the window (can be switched off per app).
 - The device is unlocked first if you saved its PIN.
 - **Keeps showing when you lock the device:** the app window stays live while the device is locked and its own screen is off (*Settings › Mirroring & quality › Keep app windows on when locked*, on by default). Without it, some devices (e.g. Pixels with Android 17) turn the window black a few seconds after their screen goes off.
@@ -188,20 +194,31 @@ What Android doesn't allow: apps that block screen capture (banking, some video 
 
 App icons, Files & photos, Quick controls, clipboard sync, fast Wall captures and semantic UI trees are powered by a small helper (`paneless-helper`) that Paneless pushes to `/data/local/tmp` and runs over a local ADB socket (just like scrcpy's own server). It installs no Android app, holds no wakelocks, and shuts itself down automatically after 2 minutes idle (60 s on watches) whenever no background sync watcher or open tool window needs it.
 
-## Remote tools (RDM)
+## Browser tabs & remote tools
 
-Open your Android mirrors and Remote apps right alongside your RDP, SSH and VPN sessions inside connection managers like [Devolutions Remote Desktop Manager](https://devolutions.net/remote-desktop-manager/) (RDM)—no plugin or add-on required.
+Open your Android mirrors, second screens, and Remote apps directly as browser tabs (Chrome, Edge, Brave, Vivaldi, or Firefox), save them as importable browser bookmarks, or dock them alongside RDP, SSH and VPN sessions inside [Devolutions Remote Desktop Manager](https://devolutions.net/remote-desktop-manager/) (RDM)—no browser extension or RDM plugin required.
+
+### Browser tabs & bookmarks
+
+1. Open any target directly:
+   - **Device mirror / second screen:** right-click (or `⋯` menu) › **Displays & camera › Mirror in browser** or **Second screen in browser**.
+   - **Remote apps:** click **Open in browser** (or set **Open with** to **Browser tab** to make it the default).
+   - **Browser Hub (`/`):** visit `http://127.0.0.1:47831/` or click **Settings › Connecting & battery › Open browser hub** for a launcher list of all connected devices and Remote apps.
+2. **Export as browser bookmarks (`.html`):** click **Export connections…** on any device, selection, group, or Remote apps page, select **Browser bookmarks (Chrome, Edge, Firefox, …)**, pick a folder name, and save the `.html` file. Import it via your browser's Bookmark Manager (`Ctrl+Shift+O`) with group folders and favicons intact.
+3. **Background readiness:** by default, Paneless starts the local loopback WebCodecs server (`127.0.0.1`) only when a browser tab is opened and shuts it down when idle. Turn on **Settings › Connecting & battery › Keep local browser server ready for bookmarks** (and configure the local port if needed) so saved bookmarks work anytime Paneless is running.
+
+### Devolutions Remote Desktop Manager (RDM)
 
 <p align="center"><img src="images/rdm-integration.png" width="760" alt="Paneless device mirror and Remote app embedded as tabs in Devolutions Remote Desktop Manager"></p>
 
 1. In Paneless, pick what you want to export:
-   - **A device or selection:** right-click › **Export for remote tools…** (or **More › Export for remote tools…**).
-   - **A whole group:** group menu (`⋯` or right-click) › **Export for remote tools…** (includes offline group members too).
-   - **Remote apps:** **Export for remote tools…** on one app, or **Export all…** in the page header.
-2. Choose the target tool (**Remote Desktop Manager**), whether sessions open as an **Embedded tab** or an **External window**, and the vault folder (default `Paneless`), then save the `.rdm` file.
+   - **A device or selection:** right-click › **Export connections…** (or **More › Export connections…**).
+   - **A whole group:** group menu (`⋯` or right-click) › **Export connections…** (includes offline group members too).
+   - **Remote apps:** **Export connections…** on one app, or **Export all…** in the page header.
+2. Choose **Remote Desktop Manager**, whether sessions open as an **Embedded tab** or an **External window**, and the folder name (default `Paneless`), then save the `.rdm` file.
 3. In RDM, import it via **File › Import › Import (.rdm)**.
 
-- **True embedded tabs (Windows):** devices and Remote apps dock directly inside RDM tabs with no extra terminal window, and closing the tab closes the session cleanly.
+- **True embedded tabs (Windows):** devices and Remote apps dock directly inside RDM tabs with no extra terminal window, reconnect automatically if Wi-Fi drops, and close cleanly with the tab.
 - **Inline mirror toolbar:** embedded device mirrors include a compact right-hand toolbar inside the tab (Navigation, Volume/Power/Screen off, Rotate/Screenshot/Record, plus **`⋯`** for Notifications, Quick settings, and Type clipboard).
 - **Real icons & folder structure:** Remote apps keep their real Android icon with the Paneless corner badge, mirrors get the Paneless icon, and your Paneless groups become vault folders.
 - **Preserves your configured shape:** embedded Remote apps keep their phone, tablet or custom shape centered inside the tab instead of stretching across wide monitors.

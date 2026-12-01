@@ -2,6 +2,33 @@
 
 All notable changes to Paneless. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.0.0-beta.8 (2026-12-01)
+
+Stream any Android device, second screen, or Remote app straight into a Chrome/Edge/Brave/Firefox tab, run Paneless natively on Linux (`x86_64`), browse devices in a completely rebuilt Explorer-style Files & photos manager with folder transfers and live progress, recover seamlessly from Wi-Fi drops, and get started faster with an interactive brand-specific Setup guide.
+
+**Browser tabs & Browser bookmarks export**
+- **Local WebCodecs browser streaming (`BrowserBridgeServer` / `ScrcpyStreamSession`):** open any device mirror, second screen, or existing Remote app directly as a browser tab in Chrome, Edge, Brave, Vivaldi, or Firefox (`http://127.0.0.1:47831` by default) with hardware-accelerated H.264 video, Opus audio, mouse/touch/wheel input, keyboard shortcuts, and automatic stream recovery on reconnect or tab focus.
+- **Browser Hub & on-demand server:** starts automatically on demand and stops when idle, or stays ready in the background via **Settings › Connecting & battery › Keep local browser server ready for bookmarks** so saved bookmarks launch anytime—plus **Open browser hub** (`/`).
+- **Per-app choice & Browser bookmarks export:** set **Open with** (`Desktop window` or `Browser tab`) per Remote app; renamed **Export for remote tools…** to **Export connections…**, now supporting both **Browser bookmarks (`.html`)** (importable with group folders and icons into Chrome, Edge, Brave, Vivaldi, Firefox) and **Devolutions RDM (`.rdm`)**.
+
+**Linux (`linux-x64`) support & desktop parity**
+- **Native Linux builds (`build-linux.sh`):** self-contained Velopack `Paneless-<version>-linux-x64.AppImage` (with automatic updates) and portable `Paneless-<version>-linux-x64.tar.gz`, bundling pinned `scrcpy 5.0.1` + `adb`.
+- **Full desktop integration:** `notify-send` alerts, `~/.config/autostart` support, Freedesktop `.desktop` launchers with badged 256 px PNG icons for Remote apps, Wayland (`wl-clipboard`) and active-window X11 (`xclip`/`xsel`) clipboard sync, Secret Service (`secret-tool`) encrypted unlock codes, `xdg-open` folder reveal, PNG tray icon, and clean Unix `SIGINT` recording stops.
+
+**Rebuilt Files & photos manager**
+- **Explorer-style workspace:** Quick access sidebar (Downloads, Pictures, Screenshots, DCIM/Camera, Documents, Movies, Music, Recordings), Internal storage usage meter, clickable breadcrumb bar (`Ctrl+L` direct path entry), Details and Grid views, sortable Name/Date/Size/Type columns, live folder filter (`Ctrl+F`), and show-hidden-files toggle.
+- **Standard file operations & folder transfers:** multi-select, **Cut**, **Copy**, **Paste**, **Rename** (`F2`), **New folder** (`Ctrl+Shift+N`), **Delete** (`Del`), drag-and-drop onto the window or directly into folders, recursive **Upload folder…** and **Download…** preserving directory structure, and a determinate transfer progress bar showing MB/s throughput, item count, and **Cancel**.
+
+**Auto-reconnect after Wi-Fi drops**
+- Mirrors, second screens, Remote apps, browser tabs, and embedded RDM sessions detect Wi-Fi disconnects and stalled streams instead of hanging on a black screen, show a compact reconnecting status pill, and reopen automatically in place with remembered window bounds once the device comes back online.
+
+**Interactive Setup guide & shortcut launch polish**
+- **4-step Setup guide (`?` button in header & first-run):** brand-specific USB debugging and Wireless debugging walkthroughs for Pixel/Stock Android, Samsung Galaxy, Xiaomi/Redmi/POCO (HyperOS/MIUI), OnePlus/OPPO/Realme, and Wear OS watches, with live device detection and one-click pairing.
+- **Shortcut launch HUD (`LaunchStatusWindow`) & faster wake:** desktop/Start Menu Remote app shortcuts show a compact non-activating bottom-right status pill while connecting/unlocking and poll cold-started devices faster.
+
+**Remote apps, stability & localization**
+- Added per-app **Audio** (`Keep on phone` / `Play on this PC`, Android 11+, live-toggled) on Remote apps, 16-pixel video encoder alignment, first-open monitor work-area fitting, graceful `WM_CLOSE` virtual-display teardown when switching window shape/scale, Avalonia `12.2.0` upgrade, and completed English/German/French translations (`1,522` keys each).
+
 ## 1.0.0-beta.7 (2026-11-26)
 
 A full UI/UX overhaul with an in-app Settings page, 4-tab Device/Group settings, streamlined menus and toolbars, smarter Wall wake/unlock handling, and crisp Remote apps resizing.
