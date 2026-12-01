@@ -12,11 +12,17 @@ public enum SessionKind { Mirror, App, Screen, Camera, Recording }
 public sealed class MirrorSession
 {
     public required string Serial { get; init; }
+    /// <summary>Stable device identifier (GroupId / hardware serial) so network reconnects survive IP/port changes.</summary>
+    public string? DeviceId { get; init; }
     public required string Name { get; init; }
     public SessionKind Kind { get; init; } = SessionKind.Mirror;
     /// <summary>Recording: the file being written.</summary>
     public string? OutputFile { get; init; }
     public bool StoppedByUs { get; set; }
+    /// <summary>True when scrcpy logged a device disconnect or the network watchdog detected a lost connection.</summary>
+    public bool Disconnected { get; set; }
+    /// <summary>True when Paneless closed a hung/black network window in order to reconnect it automatically.</summary>
+    public bool ReconnectRequested { get; set; }
     /// <summary>Put the device to sleep when this session closes and no other display window remains open for it.</summary>
     public bool LockOnClose { get; init; }
     /// <summary>Skip LockOnClose when reopening a session in place (e.g. applying a new UI scale).</summary>
@@ -43,6 +49,8 @@ public sealed partial class MirrorManager(ToolPaths tools)
 
     /// <summary>Raised (on a background thread) when a mirror stops within 30 s with an error.</summary>
     public event Action<MirrorSession, string>? Failed;
+    /// <summary>Raised (on a background thread) when a Wi-Fi/network display session drops unexpectedly.</summary>
+    public event Action<MirrorSession>? NetworkDisconnected;
 
     /// <summary>Devices with a running mirror of their own screen.</summary>
     public ISet<string> ActiveSerials
@@ -74,7 +82,7 @@ public sealed partial class MirrorManager(ToolPaths tools)
     }
 
     /// <summary>Mirrors the device's screen.</summary>
-    public MirrorSession Start(string serial, string name, MirrorOptions o, bool embedded = false)
+    public MirrorSession Start(string serial, string name, MirrorOptions o, bool embedded = false, string? deviceId = null, (int X, int Y, int W, int H)? windowPlace = null)
     {
         var args = new List<string> { "--window-title", name };
         if (embedded) args.Add("--window-borderless");
@@ -84,7 +92,9 @@ public sealed partial class MirrorManager(ToolPaths tools)
         if (!embedded && o.OnTop) args.Add("--always-on-top");
         if (o.KeepAwake || o.ScreenOff) args.Add("--keep-active");
         if ((o.KeepAwake || o.ScreenOff) && !HasDisplaySession(serial)) args.Add("--screen-off-timeout=3600");
-        return StartCore(serial, name, SessionKind.Mirror, args, lockOnClose: o.LockOnClose);
+        if (!embedded && windowPlace is { W: > 100, H: > 100 } wp)
+            args.AddRange([$"--window-x={Math.Max(0, wp.X)}", $"--window-y={Math.Max(0, wp.Y)}", $"--window-width={wp.W}", $"--window-height={wp.H}"]);
+        return StartCore(serial, name, SessionKind.Mirror, args, lockOnClose: o.LockOnClose, deviceId: deviceId);
     }
 
     /// <summary>Opens one app in a window of its own: a new virtual display that follows the window's size,
@@ -102,11 +112,11 @@ public sealed partial class MirrorManager(ToolPaths tools)
     }
 
     /// <summary>A remote app: like <see cref="StartApp"/>, with the app's own name, window shape and remembered place.</summary>
-    public MirrorSession StartRemoteApp(string serial, RemoteApp app, string title, MirrorOptions o, bool embedded = false)
+    public MirrorSession StartRemoteApp(string serial, RemoteApp app, string title, MirrorOptions o, bool embedded = false, (int MaxW, int MaxH)? maxClientArea = null, string? deviceId = null)
     {
-        var args = app.ScrcpyArgs(title, o, embedded);
+        var args = app.ScrcpyArgs(title, o, embedded, maxClientArea);
         if ((o.KeepAwake || app.ScreenOff) && !HasDisplaySession(serial)) args.Add("--screen-off-timeout=3600");
-        return StartCore(serial, title, SessionKind.App, args, lockOnClose: o.LockOnClose, remoteAppId: app.Id);
+        return StartCore(serial, title, SessionKind.App, args, lockOnClose: o.LockOnClose, remoteAppId: app.Id, deviceId: deviceId ?? app.DeviceId);
     }
 
     /// <summary>The running window of a remote app, if it's open.</summary>
@@ -116,12 +126,14 @@ public sealed partial class MirrorManager(ToolPaths tools)
     }
 
     /// <summary>A second, resizable screen of the device (with its launcher), next to its own screen.</summary>
-    public MirrorSession StartScreen(string serial, string name, MirrorOptions o, bool embedded = false, (int W, int H)? embeddedSize = null)
+    public MirrorSession StartScreen(string serial, string name, MirrorOptions o, bool embedded = false, (int W, int H)? embeddedSize = null, string? deviceId = null, (int X, int Y, int W, int H)? windowPlace = null)
     {
         var title = $"{name} – second screen";
         var (w, h) = embedded && embeddedSize is { W: > 100, H: > 100 } es
-            ? (Math.Max(320, Math.Clamp(es.W, 320, 3840) & ~7), Math.Max(320, Math.Clamp(es.H, 320, 3840) & ~7))
-            : (1600, 1000);
+            ? (Math.Max(320, Math.Clamp(es.W, 320, 3840) & ~15), Math.Max(320, Math.Clamp(es.H, 320, 3840) & ~15))
+            : !embedded && windowPlace is { W: > 100, H: > 100 } wp
+                ? (Math.Max(320, Math.Clamp(wp.W, 320, 3840) & ~15), Math.Max(320, Math.Clamp(wp.H, 320, 3840) & ~15))
+                : (1600, 1000);
         var args = new List<string> { "--window-title", title, $"--new-display={w}x{h}", "--flex-display", "--render-fit=letterbox", "--no-audio" };
         if (embedded) args.Add("--window-borderless");
         args.AddRange(Quality(o with { MaxSize = null }));
@@ -129,7 +141,9 @@ public sealed partial class MirrorManager(ToolPaths tools)
         if (o.ScreenOff) args.Add("--turn-screen-off");
         if (!embedded && o.OnTop) args.Add("--always-on-top");
         if ((o.KeepAwake || o.ScreenOff) && !HasDisplaySession(serial)) args.Add("--screen-off-timeout=3600");
-        return StartCore(serial, title, SessionKind.Screen, args, lockOnClose: o.LockOnClose);
+        if (!embedded && windowPlace is { W: > 100, H: > 100 } pos)
+            args.AddRange([$"--window-x={Math.Max(0, pos.X)}", $"--window-y={Math.Max(0, pos.Y)}"]);
+        return StartCore(serial, title, SessionKind.Screen, args, lockOnClose: o.LockOnClose, deviceId: deviceId);
     }
 
     /// <summary>Shows a camera (Android 12+). Ctrl+T / Ctrl+Shift+T switch the torch, Ctrl+↑/↓ zoom (scrcpy shortcuts).</summary>
@@ -154,6 +168,14 @@ public sealed partial class MirrorManager(ToolPaths tools)
         if (o.Audio) args.Add("--audio-dup");   // keep the sound playing on the device too
         else args.Add("--no-audio");
         return StartCore(serial, name + " (recording)", SessionKind.Recording, args, file);
+    }
+
+    public static void StopForReconnect(MirrorSession s)
+    {
+        s.Disconnected = true;
+        s.ReconnectRequested = true;
+        s.SuppressLockOnClose = true;
+        Stop(s);
     }
 
     public static void Stop(MirrorSession s)
@@ -232,7 +254,7 @@ public sealed partial class MirrorManager(ToolPaths tools)
     }
 
     MirrorSession StartCore(string serial, string name, SessionKind kind, IEnumerable<string> args, string? outputFile = null, int restarts = 0, bool lockOnClose = false,
-        string? remoteAppId = null)
+        string? remoteAppId = null, string? deviceId = null)
     {
         var psi = new ProcessStartInfo(tools.Scrcpy)
         {
@@ -256,6 +278,8 @@ public sealed partial class MirrorManager(ToolPaths tools)
         {
             if (e.Data == null) return;
             lock (writer) { if (!writerClosed) writer.WriteLine(e.Data); }
+            if (session != null && e.Data.Contains("Device disconnected", StringComparison.OrdinalIgnoreCase))
+                session.Disconnected = true;
             // "[server] INFO: New display: 1080x1920/283 (id=163)"
             if (session != null && session.DisplayId == null && e.Data.Contains("New display") && DisplayIdRx.Match(e.Data) is { Success: true } m)
             {
@@ -271,7 +295,7 @@ public sealed partial class MirrorManager(ToolPaths tools)
         p.OutputDataReceived += Append;
         p.ErrorDataReceived += Append;
 
-        session = new MirrorSession { Serial = serial, Name = name, Process = p, LogPath = log, Kind = kind, OutputFile = outputFile, Args = args.ToList(), Restarts = restarts, LockOnClose = lockOnClose,
+        session = new MirrorSession { Serial = serial, DeviceId = deviceId, Name = name, Process = p, LogPath = log, Kind = kind, OutputFile = outputFile, Args = args.ToList(), Restarts = restarts, LockOnClose = lockOnClose,
             RemoteAppId = remoteAppId };
         p.Exited += (_, _) =>
         {
@@ -289,8 +313,12 @@ public sealed partial class MirrorManager(ToolPaths tools)
             }
             int code;
             try { code = p.ExitCode; } catch { code = 0; }
-            var failedEarly = code != 0 && !session.StoppedByUs && DateTime.UtcNow - session.Started < TimeSpan.FromSeconds(30);
-            if (failedEarly) Failed?.Invoke(session, LastError(log));
+            var networkDrop = (session.Disconnected || session.ReconnectRequested)
+                && DeviceDirectory.IsNetworkSerial(session.Serial)
+                && session.Kind is SessionKind.Mirror or SessionKind.Screen or SessionKind.App;
+            var failedEarly = !networkDrop && code != 0 && !session.StoppedByUs && DateTime.UtcNow - session.Started < TimeSpan.FromSeconds(30);
+            if (networkDrop) NetworkDisconnected?.Invoke(session);
+            else if (failedEarly) Failed?.Invoke(session, LastError(log));
             else if (shouldLock) _ = LockDeviceAsync(session.Serial);
             ReopenCameraIfCutOff(session);
             LastWindow.TryRemove(session, out _);

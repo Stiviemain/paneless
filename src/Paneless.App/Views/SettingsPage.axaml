@@ -192,6 +192,25 @@
                 </ItemsControl>
               </StackPanel>
             </Border>
+
+            <Border Classes="card" Padding="16">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="heading" Text="{l:T 'Browser tabs'}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="2" Margin="0,0,16,0">
+                    <TextBlock Text="{l:T 'Keep local browser server ready for bookmarks'}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding BrowserServerKeepReadyHint}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding BrowserServerKeepReady}" />
+                </Grid>
+                <Border Classes="rowsep" />
+                <Grid ColumnDefinitions="180,*,Auto" ColumnSpacing="10">
+                  <TextBlock Text="{l:T 'Local server port'}" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Column="1" Width="130" HorizontalAlignment="Left" Minimum="1024" Maximum="65535" Increment="1" FormatString="0" Value="{Binding BrowserServerPort}" />
+                  <Button Grid.Column="2" Content="{l:T 'Open browser hub'}" Command="{Binding OpenBrowserHubCommand}" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
 
           <!-- Sync & files -->
@@ -318,10 +337,11 @@
                 <TextBlock Classes="small" Text="{l:T 'Folders &amp; diagnostics'}" FontWeight="SemiBold" />
                 <TextBlock Classes="small" TextWrapping="Wrap"
                            Text="{l:T 'Settings and saved devices live in your local user folder. Logs are written to your temp folder.'}" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="{l:T 'Open data folder'}" Command="{Binding OpenDataFolderCommand}" />
-                  <Button Content="{l:T 'Open logs folder'}" Command="{Binding OpenLogsFolderCommand}" />
-                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                  <Button Content="{l:T 'Open setup guide…'}" Command="{Binding ShowOnboardingCommand}" Margin="0,0,8,8" />
+                  <Button Content="{l:T 'Open data folder'}" Command="{Binding OpenDataFolderCommand}" Margin="0,0,8,8" />
+                  <Button Content="{l:T 'Open logs folder'}" Command="{Binding OpenLogsFolderCommand}" Margin="0,0,8,8" />
+                </WrapPanel>
               </StackPanel>
             </Border>
 

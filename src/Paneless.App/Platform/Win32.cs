@@ -17,6 +17,8 @@ internal static class Win32
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool IsWindowVisible(nint hWnd);
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool ShowWindow(nint hWnd, int cmd);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
+    public static bool CloseWindowGracefully(nint hWnd) => IsWindow(hWnd) && PostMessage(hWnd, 0x0010 /* WM_CLOSE */, 0, 0);
     public static void Move(nint hWnd, int x, int y) => SetWindowPos(hWnd, 0, x, y, 0, 0, SWP_NOSIZE | 0x4 /* NOZORDER */ | SWP_NOACTIVATE);
     [DllImport("user32.dll")] public static extern nint GetWindow(nint hWnd, uint cmd);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
@@ -89,11 +91,21 @@ internal static class Win32
         return (cw, ch);
     }
 
-    /// <summary>Computes the 8-aligned client size and screen coordinates that fit <paramref name="targetClientW"/>×<paramref name="targetClientH"/>
+    /// <summary>Usable desktop client size (88 % of the monitor work area minus a typical window frame).</summary>
+    public static (int MaxW, int MaxH)? WorkAreaClientLimit(nint hWnd)
+    {
+        if (!IsWindow(hWnd)) return null;
+        var work = WorkArea(hWnd);
+        int maxW = (int)((work.Right - work.Left - 16) * 0.88);
+        int maxH = (int)((work.Bottom - work.Top - 48) * 0.88);
+        return maxW >= 320 && maxH >= 320 ? (maxW, maxH) : null;
+    }
+
+    /// <summary>Computes the 16-aligned client size and screen coordinates that fit <paramref name="targetClientW"/>×<paramref name="targetClientH"/>
     /// inside 88 % of the current monitor's work area at the window's position, without moving or resizing it yet.</summary>
     public static (int X, int Y, int W, int H)? ComputeClientPlaceOnScreen(nint hWnd, int targetClientW, int targetClientH)
     {
-        if (!IsWindow(hWnd)) return null;
+        if (!IsWindow(hWnd) || IsIconic(hWnd) || IsZoomed(hWnd)) return null;
         var work = WorkArea(hWnd);
         var vis = Bounds(hWnd);
         var cli = ClientBounds(hWnd);

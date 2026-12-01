@@ -86,7 +86,11 @@ public partial class App : Application
 
             var vm = new MainViewModel(services);
             KeepRunningOnErrors(() => vm);
-            var window = new MainWindow(services) { DataContext = vm };
+            var window = new MainWindow(services)
+            {
+                DataContext = vm,
+                SuppressAutoOnboarding = demo || snapshot != null || args.Contains("--tray") || openApp != null || openMirror != null || openScreen != null,
+            };
             desktop.MainWindow = window;
 
             if (snapshot != null)
@@ -120,6 +124,8 @@ public partial class App : Application
                         try { window.Wall.RestoreAllDimmedAsync().Wait(TimeSpan.FromSeconds(1)); } catch { }
                     if (services.Helpers != null)
                         try { services.Helpers.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch { }
+                    if (services.BrowserBridge != null)
+                        try { services.BrowserBridge.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch { }
                 };
                 if (!demo)
                 {
@@ -318,10 +324,87 @@ public partial class App : Application
             var w = new PairWindow { DataContext = new PairViewModel(s.Adb, "192.168.2.41:41234") };
             w.Show(main); target = w;
         }
+        else if (view == "export")
+        {
+            var w = new ConnectionExportWindow();
+            w.SummaryText.Text = "3 remote apps";
+            w.FolderBox.Text = "Paneless";
+            w.FormatBox.SelectedIndex = 1;
+            w.Show(main); target = w;
+        }
+        else if (view == "browser-probe")
+        {
+            var probe = new System.Text.StringBuilder();
+            using var pCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                using (var portPicker = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+                {
+                    portPicker.Start();
+                    s.Data.Settings.BrowserServerPort = ((System.Net.IPEndPoint)portPicker.LocalEndpoint).Port;
+                }
+                var bridge = s.BrowserBridge!;
+                var startErr = await bridge.EnsureStartedAsync();
+                probe.AppendLine($"startErr={startErr ?? "none"} isRunning={bridge.IsRunning}");
+                using var handler = new System.Net.Http.HttpClientHandler { UseProxy = false };
+                using var http = new System.Net.Http.HttpClient(handler) { BaseAddress = new Uri(bridge.BaseUrl), Timeout = TimeSpan.FromSeconds(5) };
+                var hubHtml = await http.GetStringAsync("/", pCts.Token);
+                var appId = s.RemoteApps.All.FirstOrDefault()?.Id ?? "demo";
+                var playerHtml = await http.GetStringAsync($"/app/{Uri.EscapeDataString(appId)}", pCts.Token);
+                var logoBytes = await http.GetByteArrayAsync("/icon/paneless.png", pCts.Token);
+                var appIconResp = await http.GetAsync($"/icon/app/{Uri.EscapeDataString(appId)}.png", pCts.Token);
+                var badWsResp = await http.GetAsync($"/ws/session?kind=app&id={Uri.EscapeDataString(appId)}&token=wrong", pCts.Token);
+                probe.AppendLine($"hubOk={hubHtml.Contains("<title>Paneless</title>")} appLink={hubHtml.Contains($"/app/{appId}")}");
+                probe.AppendLine($"playerOk={playerHtml.Contains("VideoDecoder")} faviconOk={logoBytes.Length > 8 && logoBytes[0] == 0x89 && appIconResp.IsSuccessStatusCode}");
+                probe.AppendLine($"unauthWsStatus={(int)badWsResp.StatusCode}");
+
+                var tm = System.Text.RegularExpressions.Regex.Match(playerHtml, @"""token""\s*:\s*""([a-f0-9]+)""");
+                if (tm.Success)
+                {
+                    using var ws = new System.Net.WebSockets.ClientWebSocket();
+                    ws.Options.Proxy = null;
+                    await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{bridge.Port}/ws/session?kind=app&id={Uri.EscapeDataString(appId)}&token={tm.Groups[1].Value}"), pCts.Token);
+                    var wsBuf = new byte[4096];
+                    var gotDemoMeta = false;
+                    for (var k = 0; k < 4; k++)
+                    {
+                        var r = await ws.ReceiveAsync(wsBuf, pCts.Token);
+                        var msg = System.Text.Encoding.UTF8.GetString(wsBuf, 0, r.Count);
+                        if (msg.Contains("\"demo\":true")) { gotDemoMeta = true; break; }
+                    }
+                    await ws.SendAsync(System.Text.Encoding.UTF8.GetBytes("{\"type\":\"resize\",\"width\":800,\"height\":1280}"), System.Net.WebSockets.WebSocketMessageType.Text, true, pCts.Token);
+                    await ws.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "ok", pCts.Token);
+                    probe.AppendLine($"authWsDemoMeta={gotDemoMeta}");
+                }
+                await bridge.DisposeAsync();
+                probe.AppendLine($"disposedStopped={!bridge.IsRunning}");
+            }
+            catch (Exception ex)
+            {
+                probe.AppendLine($"EXCEPTION={ex.GetType().Name}: {ex.Message}");
+            }
+            await File.WriteAllTextAsync(path, probe.ToString());
+            desktop.Shutdown();
+            return;
+        }
         else if (view == "unlock")
         {
             var w = new UnlockWindow { DataContext = new UnlockViewModel(null, AppServices.DemoRows()[0]) };
             w.Show(main); target = w;
+        }
+        else if (view == "onboarding" || view.StartsWith("onboarding-"))
+        {
+            var step = view.StartsWith("onboarding-") && int.TryParse(view[11..], out var sIdx) ? sIdx : 0;
+            target = main.ShowOnboarding(step);
+            await Task.Delay(400);
+        }
+        else if (view == "launch-pill")
+        {
+            var icon = RemoteAppIcons.LetterTile("Smart AudioBook Player", 64);
+            var pill = new LaunchStatusWindow("Smart AudioBook Player", icon, Localization.Loc.T("Opening window…"));
+            pill.Show(main);
+            target = pill;
+            await Task.Delay(400);
         }
         else if (view == "dock" && OperatingSystem.IsWindows())
         {
@@ -329,9 +412,12 @@ public partial class App : Application
             desktop.Shutdown();
             return;
         }
-        else if (view == "files")
+        else if (view is "files" or "files-grid")
         {
-            target = main.ShowFiles(AppServices.DemoRows()[0]);
+            var fw = main.ShowFiles(AppServices.DemoRows()[0]);
+            if (view == "files-grid" && fw.DataContext is FilesViewModel fvm)
+                fvm.IsGridView = true;
+            target = fw;
             await Task.Delay(500);
         }
         else if (view == "controls")

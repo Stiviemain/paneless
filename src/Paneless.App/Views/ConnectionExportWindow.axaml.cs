@@ -1,12 +1,13 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Paneless.App.Localization;
 using Paneless.Core;
 
 namespace Paneless.App.Views;
 
 public sealed record ConnectionExportChoice(IConnectionExporter Exporter, ExportDisplayMode DisplayMode, string RootFolder);
 
-/// <summary>Picks the target remote tool format, embedded/external display mode, and vault folder before saving.</summary>
+/// <summary>Picks the target export format (remote tool or browser bookmarks), display mode, and folder before saving.</summary>
 public partial class ConnectionExportWindow : Window
 {
     public ConnectionExportWindow()
@@ -30,9 +31,15 @@ public partial class ConnectionExportWindow : Window
     void SyncFormatCapabilities()
     {
         if (FormatBox.SelectedItem is not IConnectionExporter exporter) return;
+        OpenInLabel.IsVisible = exporter.SupportsEmbedded;
+        OpenInPanel.IsVisible = exporter.SupportsEmbedded;
         EmbeddedRadio.IsEnabled = exporter.SupportsEmbedded;
         if (!exporter.SupportsEmbedded && EmbeddedRadio.IsChecked == true)
             ExternalRadio.IsChecked = true;
+
+        HintText.Text = exporter.Id == "browser-bookmarks"
+            ? Loc.T("Saves an HTML bookmarks file you can import into Chrome, Edge, Brave, or Firefox (with folders and app icons). Also keeps the local browser server ready while Paneless runs.")
+            : Loc.T("Imports into your remote tool’s vault with icons and folder structure. Re-importing later updates existing entries instead of duplicating them.");
     }
 
     void OnCancel(object? sender, RoutedEventArgs e) => Close(null);

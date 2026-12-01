@@ -89,6 +89,12 @@ if (args.Contains("--groups"))
     var r6 = DeviceDirectory.Merge([new AdbDevice("emulator-5554", "device", "sdk_gphone")], [], new Dictionary<string, DeviceInfo>(), known, new HashSet<string>(), _ => UnlockStatus.None);
     Check(r6.Count == 1 && r6[0].Address == "emulator-5554" && r6[0].Sn == null, "emulator keeps serial address");
 
+    // 6b. Stale offline Wi-Fi entry is superseded when mDNS advertises a fresh Wireless debugging port.
+    var freshMdns = new List<MdnsService> { new() { Ip = "192.168.1.40", Sn = "SN123", Connect = "192.168.1.40:43999" } };
+    var r6b = DeviceDirectory.Merge([new AdbDevice("192.168.1.40:37123", "offline", "")], freshMdns, new Dictionary<string, DeviceInfo>(), known, new HashSet<string>(), _ => UnlockStatus.None);
+    Check(r6b.Count == 1 && r6b[0].State == DeviceState.Available && r6b[0].ConnectAddr == "192.168.1.40:43999",
+        "stale offline Wi-Fi entry superseded by fresh mDNS connect port");
+
     // 7. Wi-Fi IP parsing from wlan0 and ip route fallback.
     Check(AdbClient.ParseWifiIp("23: wlan0: <UP>\n    inet 192.168.2.40/24 brd 192.168.2.255 scope global wlan0") == "192.168.2.40", "ParseWifiIp reads wlan0 inet");
     Check(AdbClient.ParseWifiIp("192.168.2.0/24 dev wlan0 proto kernel scope link src 192.168.2.55") == "192.168.2.55", "ParseWifiIp reads ip route fallback");
@@ -141,6 +147,9 @@ if (args.Contains("--groups"))
     srcData.Settings.Theme = "dark";
     srcData.Settings.ClipboardSync = true;
     srcData.Settings.DisconnectInBackground = false;
+    srcData.Settings.OnboardingCompleted = true;
+    srcData.Settings.BrowserServerKeepReady = true;
+    srcData.Settings.BrowserServerPort = 48123;
     srcData.Known["SN1"] = new KnownDevice { Name = "Pixel 11 Pro", Model = "Pixel 11 Pro", Type = "Phone" };
     srcData.Unlock["SN1"] = new UnlockEntry { Secret = "TOP_SECRET_NEVER_EXPORT", Enabled = true };
     var srcScripts = new ScriptStore([new AdbScript { Id = "s1", Name = "Ping", Commands = "shell echo hi" }], persist: false);
@@ -150,7 +159,7 @@ if (args.Contains("--groups"))
     var srcAlerts = new AlertStore(new AlertData { Events = [new AlertEvent { Device = "Pixel", Text = "transient" }] }, persist: false);
     var srcGroups = new GroupStore(new GroupData { Groups = [new DeviceGroup { Name = "Home", Members = ["SN1"] }] }, persist: false);
     var srcProfiles = new ProfileStore(new Dictionary<string, DeviceProfile> { ["SN1"] = new() { BitrateMbps = 16 } }, persist: false);
-    var srcRemote = new RemoteAppStore([new RemoteApp { Id = "ra1", DeviceId = "SN1", Package = "com.example.app", Name = "Example" }], persist: false);
+    var srcRemote = new RemoteAppStore([new RemoteApp { Id = "ra1", DeviceId = "SN1", Package = "com.example.app", Name = "Example", OpenInBrowser = true }], persist: false);
 
     // 11a. App-settings-only export omits devices and never contains unlock secrets.
     var onlySettingsJson = SettingsBackup.ExportJson(
@@ -174,6 +183,7 @@ if (args.Contains("--groups"))
 
     SettingsBackup.ApplyTo(parsedOnly!, dstData, dstScripts, dstKeymaps, dstRecipes, dstSchedules, dstAlerts, dstGroups, dstProfiles, dstRemote);
     Check(dstData.Settings.BitrateMbps == 24 && dstData.Settings.VideoCodec == "h265" && dstData.Settings.ClipboardSync && !dstData.Settings.DisconnectInBackground
+          && dstData.Settings.OnboardingCompleted
           && dstScripts.Mine.Count == 1 && dstData.Known.ContainsKey("KEEP") && dstGroups.Groups.Single().Name == "KeepGroup",
         "settings-only import updates settings/scripts without touching existing devices or groups");
 
@@ -187,9 +197,10 @@ if (args.Contains("--groups"))
     Check(dstData.Known.ContainsKey("SN1") && !dstData.Known.ContainsKey("KEEP")
           && dstGroups.Groups.Single().Name == "Home"
           && dstProfiles.Get("SN1")?.BitrateMbps == 16
-          && dstRemote.All.Single().Package == "com.example.app"
+          && dstRemote.All.Single() is { Package: "com.example.app", OpenInBrowser: true }
+          && dstData.Settings.BrowserServerKeepReady && dstData.Settings.BrowserServerPort == 48123
           && dstKeymaps.Data.ActiveProfile.GetValueOrDefault("SN1") == "k1",
-        "full import restores devices, groups, profiles, remote apps and keymap assignments");
+        "full import restores devices, groups, profiles, remote apps (incl. OpenInBrowser/browser server) and keymap assignments");
 
     // 11c. Invalid JSON / wrong schema / unsupported version rejected.
     Check(!SettingsBackup.TryParse("", out _, out _)
@@ -202,6 +213,8 @@ if (args.Contains("--groups"))
     dstData.Unlock["SN1"] = new UnlockEntry { Secret = "LOCAL_SECRET", Enabled = true };
     SettingsBackup.ResetToDefaults(dstData, dstScripts, dstKeymaps, dstRecipes, dstSchedules, dstAlerts, dstGroups, dstProfiles, dstRemote);
     Check(dstData.Settings.BitrateMbps == 8 && dstData.Settings.VideoCodec == "h264" && !dstData.Settings.ClipboardSync && dstData.Settings.DisconnectInBackground
+          && !dstData.Settings.OnboardingCompleted
+          && !dstData.Settings.BrowserServerKeepReady && dstData.Settings.BrowserServerPort == 47831
           && dstData.Known.Count == 0 && dstData.Unlock.Count == 0
           && dstScripts.Mine.Count == 0 && dstKeymaps.Data.Profiles.Count == 0 && dstRecipes.All.Count == 0
           && dstSchedules.All.Count == 0 && dstGroups.Groups.Count == 0 && dstProfiles.All.Count == 0
@@ -572,7 +585,7 @@ if (args.Contains("--remote-apps"))
     var quality = new MirrorOptions(false, true, false, true, null, "h265", 300, 60);
     var app = new RemoteApp { Package = "com.example.chat", Name = "Chat" };
     var a = app.ScrcpyArgs("Chat – Pixel", quality);
-    Check(a.Contains("--new-display=1080x1920/400") && a.Contains("--start-app=com.example.chat") && a.Contains("--flex-display") && a.Contains("--render-fit=letterbox") && a.Contains("--no-vd-system-decorations")
+    Check(a.Contains("--new-display=1072x1920/400") && a.Contains("--start-app=com.example.chat") && a.Contains("--flex-display") && a.Contains("--render-fit=letterbox") && a.Contains("--no-vd-system-decorations")
           && a.Contains("--display-ime-policy=hide") && a.Contains("--turn-screen-off") && a.Contains("--video-bit-rate=200M") && a.Contains("--max-fps=60") && a.Contains("--keep-active")
           && !a.Any(x => x.StartsWith("--window-x")) && a[0] == "--window-title" && a[1] == "Chat – Pixel", "a phone app: tall screen with phone DPI, PC keyboard, device screen off");
     app.Shape = "tablet"; app.PcKeyboardOnly = false; app.ScreenOff = false; app.OnTop = true;
@@ -581,11 +594,21 @@ if (args.Contains("--remote-apps"))
     Check(a.Contains("--new-display=1920x1200/240") && !a.Contains("--display-ime-policy=hide") && !a.Contains("--turn-screen-off") && a.Contains("--always-on-top"), "a tablet app: wide screen with tablet DPI, options off");
     app.Window = new WindowPlace { X = -8, Y = 40, W = 500, H = 1000 };
     a = app.ScrcpyArgs("t", quality);
-    Check(a.Any(x => x.StartsWith("--new-display=496x1000/")) && a.Contains("--render-fit=letterbox") && a.Contains("--window-x=0") && a.Contains("--window-y=40")
+    Check(a.Any(x => x.StartsWith("--new-display=496x992/")) && a.Contains("--render-fit=letterbox") && a.Contains("--window-x=0") && a.Contains("--window-y=40")
           && !a.Any(x => x.StartsWith("--window-width") || x.StartsWith("--window-height")),
-          "a remembered window: same place and 8-aligned display size with natural DPI (no --window-width/height with --flex-display)");
+          "a remembered window: same place and 16-aligned display size with natural DPI (no --window-width/height with --flex-display)");
     app.Window = null; app.Shape = "custom"; app.CustomWidth = 99999; app.CustomHeight = 801;
-    Check(app.ScrcpyArgs("t", quality).Any(x => x.StartsWith("--new-display=3840x800/")), "a custom size is kept within limits and 8-aligned");
+    Check(app.ScrcpyArgs("t", quality).Any(x => x.StartsWith("--new-display=3840x800/")), "a custom size is kept within limits and 16-aligned");
+    var fittedLaunch = new RemoteApp { Package = "com.example.chat", Name = "Chat", Shape = "phone" }.ScrcpyArgs("t", quality, maxClientArea: (1680, 915));
+    var fittedSize = fittedLaunch.First(x => x.StartsWith("--new-display="));
+    var fittedDims = fittedSize["--new-display=".Length..].Split('/');
+    var fittedWh = fittedDims[0].Split('x').Select(int.Parse).ToArray();
+    Check(fittedWh[0] <= 1680 && fittedWh[1] <= 915 && fittedWh[0] % 16 == 0 && fittedWh[1] % 16 == 0 && int.Parse(fittedDims[1]) < 400,
+          "first-run phone launch fits monitor limit and computes DPI for the fitted size (not raw 1080x1920)");
+    var oversizedSaved = new RemoteApp { Package = "com.example.pad", Name = "Pad", Shape = "tablet", Window = new WindowPlace { X = 10, Y = 20, W = 2400, H = 1800 } };
+    var clampedDims = oversizedSaved.ScrcpyArgs("t", quality, maxClientArea: (1200, 800)).First(x => x.StartsWith("--new-display="))["--new-display=".Length..].Split('/')[0].Split('x').Select(int.Parse).ToArray();
+    Check(clampedDims[0] <= 1200 && clampedDims[1] <= 800 && clampedDims[0] % 16 == 0 && clampedDims[1] % 16 == 0,
+          "oversized saved window clamps to monitor limit and stays 16-aligned");
     var scaled = new RemoteApp { Package = "com.example.demo", Shape = "tablet" };
     Check(scaled.DisplayDpi(560, 1000) == 200
           && (scaled.ScalePercent = 75) == 75 && scaled.DisplayDpi(560, 1000) == 160
@@ -599,9 +622,9 @@ if (args.Contains("--remote-apps"))
           "custom DisplayDpi transitions smoothly across square aspect ratios without a sudden jump");
     var fitPhone = RemoteApp.FitToArea(1080, 1920, 1680, 915);
     var fitCustom = RemoteApp.FitToArea(700, 800, 1680, 915);
-    Check(fitPhone.W <= 1680 && fitPhone.H <= 915 && fitPhone.W % 8 == 0 && fitPhone.H % 8 == 0 && Math.Abs((double)fitPhone.W / fitPhone.H - 1080.0 / 1920.0) < 0.02
-          && fitCustom == (696, 800),
-          "live shape resize fits display aspect ratio inside monitor work area and aligns to 8 px");
+    Check(fitPhone.W <= 1680 && fitPhone.H <= 915 && fitPhone.W % 16 == 0 && fitPhone.H % 16 == 0 && Math.Abs((double)fitPhone.W / fitPhone.H - 1080.0 / 1920.0) < 0.03
+          && fitCustom == (688, 800),
+          "live shape resize fits display aspect ratio inside monitor work area and aligns to 16 px");
     Check(RemoteApp.ShortcutFileName("Chat: \"work\" / home?") == "Chat   work    home.lnk" && RemoteApp.ShortcutFileName("...") == "App.lnk"
           && RemoteApp.ShortcutFileName(new string('x', 200)).Length == 84, "shortcut file names are safe for Windows");
     Check(RemoteApp.DesktopFileName("Chat: \"work\" / home?") == "Chat   work    home.desktop" && RemoteApp.DesktopFileName("...") == "App.desktop"
@@ -637,11 +660,23 @@ if (args.Contains("--remote-apps"))
     // Embedded RemoteApp args: keeps configured shape, drops --flex-display / --always-on-top / desktop coords, adds --window-borderless.
     var embApp = new RemoteApp { Id = "app1", DeviceId = "SN1", Package = "com.example.book", Name = "Books", Shape = "phone", OnTop = true, Window = new WindowPlace { X = 100, Y = 50, W = 700, H = 1200 } };
     var ea = embApp.ScrcpyArgs("Books", quality, embedded: true);
-    Check(ea.Contains("--new-display=1080x1920/400") && ea.Contains("--window-borderless") && ea.Contains("--render-fit=letterbox")
+    Check(ea.Contains("--new-display=1072x1920/400") && ea.Contains("--window-borderless") && ea.Contains("--render-fit=letterbox") && ea.Contains("--no-audio")
           && !ea.Contains("--flex-display") && !ea.Contains("--always-on-top") && !ea.Any(x => x.StartsWith("--window-x")),
           "embedded remote app keeps configured shape with letterbox and borderless window");
+    app.Audio = true;
+    embApp.Audio = true;
+    Check(!app.ScrcpyArgs("t", quality).Contains("--no-audio") && !embApp.ScrcpyArgs("Books", quality, embedded: true).Contains("--no-audio"),
+          "remote app Audio=true forwards audio to PC in both standalone and embedded windows");
+    app.Audio = false;
+    Check(app.ScrcpyArgs("t", quality).Contains("--no-audio"),
+          "remote app Audio=false passes --no-audio to keep audio on the device");
     var probeSession = new MirrorSession { Serial = "SN1", Name = "Books", Process = System.Diagnostics.Process.GetCurrentProcess(), LogPath = "" };
-    Check(!probeSession.SuppressLockOnClose, "MirrorSession.SuppressLockOnClose defaults to false");
+    Check(!probeSession.SuppressLockOnClose && !probeSession.Disconnected && !probeSession.ReconnectRequested,
+          "MirrorSession reconnect flags default to false");
+    var reconnectSession = new MirrorSession { Serial = "192.168.2.40:37123", DeviceId = "SN1", Name = "Books", Process = new System.Diagnostics.Process(), LogPath = "" };
+    MirrorManager.StopForReconnect(reconnectSession);
+    Check(reconnectSession.StoppedByUs && reconnectSession.Disconnected && reconnectSession.ReconnectRequested && reconnectSession.SuppressLockOnClose,
+          "MirrorManager.StopForReconnect sets reconnect lifecycle flags");
 
     // Extensible connection exporter + Devolutions RDM XML output.
     var rdm = ConnectionExporters.Find("rdm");
@@ -680,6 +715,77 @@ if (args.Contains("--remote-apps"))
           && connExt.Element("Group")?.Value == "My devices"
           && connExt.Element("Cmd")?.Element("UseDefaultWorkingDirectory")?.Value == "true",
           "RDM external export quotes paths with spaces and omits --embed");
+
+    // Browser bookmarks Netscape HTML exporter.
+    var bm = ConnectionExporters.Find("browser-bookmarks");
+    Check(bm != null && !bm.SupportsEmbedded && bm.SupportsIcons && bm.FileExtension == "html",
+          "browser-bookmarks exporter is registered in ConnectionExporters");
+    var bmHtml = bm!.Export(entries, "http://127.0.0.1:47831/", ExportDisplayMode.External, "Paneless");
+    Check(bmHtml.Contains("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+          && bmHtml.Contains("PERSONAL_TOOLBAR_FOLDER=\"true\">Paneless</H3>")
+          && bmHtml.Contains("<DT><A HREF=\"http://127.0.0.1:47831/\">Paneless</A>")
+          && bmHtml.Contains("<DT><H3>Remote apps</H3>")
+          && bmHtml.Contains($"<DT><A HREF=\"http://127.0.0.1:47831/app/app1\" ICON=\"data:image/png;base64,{Convert.ToBase64String(png)}\">Books &amp; Notes</A>")
+          && bmHtml.Contains("<DT><H3>My devices</H3>")
+          && bmHtml.Contains("<DT><A HREF=\"http://127.0.0.1:47831/mirror/SN1\">Pixel 11 Pro</A>"),
+          "BrowserBookmarksExporter generates valid Netscape bookmark HTML with toolbar root, hub link, folders, URLs, escaping and icons");
+    Check(ConnectionExporters.BuildBrowserUrl(null, ExportEntryKind.Screen, "SN 1") == "http://127.0.0.1:47831/screen/SN%201",
+          "BuildBrowserUrl formats escaped /screen URLs with default origin");
+
+    // scrcpy-server v5.0.1 wire protocol & server launch helpers.
+    var cmd = ScrcpyProtocol.BuildServerLaunchCommand(new ScrcpyServerLaunchOptions(
+        Scid: 0x1234abcd, VideoBitRate: 12_000_000, MaxFps: 60, Audio: true,
+        NewDisplay: (1085, 1923, 400), PcKeyboardOnly: true, KeepActive: true, FlexDisplay: true));
+    Check(cmd.Contains("CLASSPATH=/data/local/tmp/paneless-scrcpy-server.jar")
+          && cmd.Contains("com.genymobile.scrcpy.Server 5.0.1")
+          && cmd.Contains("scid=1234abcd")
+          && cmd.Contains("tunnel_forward=true")
+          && cmd.Contains("video_codec=h264")
+          && cmd.Contains("audio=true audio_codec=opus")
+          && cmd.Contains("send_stream_meta=true")
+          && cmd.Contains("send_dummy_byte=true")
+          && cmd.Contains("new_display=1072x1920/400")
+          && cmd.Contains("vd_system_decorations=false")
+          && cmd.Contains("flex_display=true")
+          && cmd.Contains("display_ime_policy=hide")
+          && cmd.Contains("keep_active=true"),
+          "ScrcpyProtocol.BuildServerLaunchCommand aligns display, uses send_stream_meta=true & 5.0.1 defaults");
+
+    var sessHdr = new byte[12];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(sessHdr.AsSpan(0, 8), ScrcpyProtocol.PacketFlagSession | 1072UL);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(sessHdr.AsSpan(8, 4), 1920);
+    var parsedSess = ScrcpyProtocol.ParseVideoHeader12(sessHdr);
+
+    var keyHdr = new byte[12];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(keyHdr.AsSpan(0, 8), ScrcpyProtocol.PacketFlagKeyFrame | 42_000UL);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(keyHdr.AsSpan(8, 4), 8192);
+    var parsedKey = ScrcpyProtocol.ParseVideoHeader12(keyHdr);
+
+    var cfgHdr = new byte[12];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(cfgHdr.AsSpan(0, 8), ScrcpyProtocol.PacketFlagConfig);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(cfgHdr.AsSpan(8, 4), 38);
+    var parsedCfg = ScrcpyProtocol.ParseVideoHeader12(cfgHdr);
+    Check(parsedSess is { IsSessionMeta: true, Width: 1072, Height: 1920, PayloadSize: 0 }
+          && parsedKey is { IsSessionMeta: false, IsKeyFrame: true, IsConfig: false, PtsUs: 42_000L, PayloadSize: 8192 }
+          && parsedCfg is { IsConfig: true, IsKeyFrame: false, PayloadSize: 38 },
+          "ScrcpyProtocol.ParseVideoHeader12 decodes session meta, keyframe and config headers");
+
+    var mStartApp = ScrcpyProtocol.EncodeStartApp("com.example.app");
+    var mTouch = ScrcpyProtocol.EncodeInjectTouch(0, -1, 100, 200, 1072, 1920, 0xFFFF, 1, 1);
+    var mResize = ScrcpyProtocol.EncodeResizeDisplay(1085, 1923);
+    var mKey = ScrcpyProtocol.EncodeInjectKeycode(0, 66, 0, 0);
+    var mText = ScrcpyProtocol.EncodeInjectText("Grüße €");
+    var mClip = ScrcpyProtocol.EncodeSetClipboard(7, true, "hi");
+    var mReset = ScrcpyProtocol.EncodeResetVideo();
+    Check(mStartApp[0] == ScrcpyProtocol.TypeStartApp && mStartApp[1] == 15 && mStartApp.Length == 17
+          && mTouch.Length == 32 && mTouch[0] == ScrcpyProtocol.TypeInjectTouchEvent
+          && mResize.Length == 5 && System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(mResize.AsSpan(1, 2)) == 1072
+          && System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(mResize.AsSpan(3, 2)) == 1920
+          && mKey.Length == 14 && mKey[0] == ScrcpyProtocol.TypeInjectKeycode
+          && mText[0] == ScrcpyProtocol.TypeInjectText && System.Text.Encoding.UTF8.GetByteCount("Grüße €") == System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(mText.AsSpan(1, 4))
+          && mClip.Length == 16 && mClip[9] == 1
+          && mReset.Length == 1 && mReset[0] == ScrcpyProtocol.TypeResetVideo,
+          "ScrcpyProtocol binary control encoders match scrcpy 5.0.1 wire formats");
     return okAll ? 0 : 1;
 }
 
@@ -800,20 +906,40 @@ if (args.Contains("--helper"))
                         await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["ok"] = true, ["watching"] = frame.Header["enabled"]!.GetValue<bool>() }, null, CancellationToken.None);
                         break;
                     case "files_ls":
+                    {
+                        var lsPath = frame.Header["path"]?.ToString() ?? "";
+                        var lsEntries = lsPath == "/sdcard/DCIM/Camera/Sub"
+                            ? new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
+                            {
+                                ["name"] = "nested.txt", ["path"] = "/sdcard/DCIM/Camera/Sub/nested.txt", ["isDir"] = false, ["size"] = 5, ["modifiedMs"] = 1700000000000L, ["kind"] = "doc",
+                            })
+                            : new System.Text.Json.Nodes.JsonArray(
+                                new System.Text.Json.Nodes.JsonObject
+                                {
+                                    ["name"] = "Sub", ["path"] = "/sdcard/DCIM/Camera/Sub", ["isDir"] = true, ["size"] = 0, ["modifiedMs"] = 1700000000000L, ["kind"] = "dir",
+                                },
+                                new System.Text.Json.Nodes.JsonObject
+                                {
+                                    ["name"] = "IMG_1.jpg", ["path"] = "/sdcard/DCIM/Camera/IMG_1.jpg", ["isDir"] = false, ["size"] = 5, ["modifiedMs"] = 1700000000000L, ["kind"] = "image",
+                                });
                         await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject
                         {
-                            ["id"] = id, ["ok"] = true, ["path"] = "/sdcard/DCIM/Camera",
-                            ["entries"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject
-                            {
-                                ["name"] = "IMG_1.jpg", ["path"] = "/sdcard/DCIM/Camera/IMG_1.jpg", ["isDir"] = false, ["size"] = 5, ["modifiedMs"] = 1700000000000L, ["kind"] = "image",
-                            }),
+                            ["id"] = id, ["ok"] = true, ["path"] = lsPath,
+                            ["entries"] = lsEntries,
                         }, null, CancellationToken.None);
                         break;
+                    }
                     case "files_thumb":
                         await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["ok"] = true, ["mime"] = "image/jpeg" }, [0xFF, 0xD8, 0xFF, 0xD9], CancellationToken.None);
                         break;
                     case "files_read":
                         await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["ok"] = true, ["totalSize"] = 5, ["offset"] = 0, ["eof"] = true }, "hello"u8.ToArray(), CancellationToken.None);
+                        break;
+                    case "files_mkdir":
+                        await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["ok"] = true }, null, CancellationToken.None);
+                        break;
+                    case "files_write":
+                        await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject { ["id"] = id, ["ok"] = true, ["written"] = frame.Binary.Length, ["size"] = frame.Binary.Length }, null, CancellationToken.None);
                         break;
                     case "tasks_list":
                         await HelperProtocol.WriteFrameAsync(serverStream, new System.Text.Json.Nodes.JsonObject
@@ -962,14 +1088,103 @@ if (args.Contains("--helper"))
     // Feature 2: Clipboard
     Check(await client.GetClipboardAsync() == "clip-val" && await client.SetClipboardAsync("abc") && await client.WatchClipboardAsync(true), "helper Feature 2: clipboard get/set/watch");
 
-    // Feature 3: Files & thumbnails + download
+    // Feature 3: Files & thumbnails + download + folder upload/download planning & DeviceFileOps
     var files = await client.ListFilesAsync("/sdcard/DCIM/Camera");
     var thumb = await client.GetThumbnailAsync("/sdcard/DCIM/Camera/IMG_1.jpg");
     var tmpFile = Path.Combine(Path.GetTempPath(), $"paneless-helper-test-{Guid.NewGuid():n}.txt");
     var dlOk = await client.DownloadFileAsync("/sdcard/DCIM/Camera/IMG_1.jpg", tmpFile);
     var dlText = dlOk && File.Exists(tmpFile) ? await File.ReadAllTextAsync(tmpFile) : "";
     try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
-    Check(files is { Count: 1 } && thumb is { Length: 4 } && dlText == "hello", "helper Feature 3: files_ls, thumb & chunked download");
+    Check(files is { Count: 2 } && thumb is { Length: 4 } && dlText == "hello", "helper Feature 3: files_ls, thumb & chunked download");
+
+    Check(DeviceFileOps.NormalizeRemotePath(@" \sdcard\\DCIM\Camera/ ") == "/sdcard/DCIM/Camera"
+          && DeviceFileOps.NormalizeRemotePath("") == "/sdcard"
+          && DeviceFileOps.NormalizeRemotePath("/") == "/"
+          && DeviceFileOps.JoinRemotePath("/sdcard/Download/", "a.zip") == "/sdcard/Download/a.zip"
+          && DeviceFileOps.JoinRemotePath("/", "sdcard") == "/sdcard"
+          && DeviceFileOps.ParentRemotePath("/sdcard/DCIM/Camera") == "/sdcard/DCIM"
+          && DeviceFileOps.ParentRemotePath("/sdcard") == "/"
+          && DeviceFileOps.ParentRemotePath("/") == "/",
+          "DeviceFileOps path normalize, join and parent work cleanly");
+
+    Check(DeviceFileOps.ValidateEntryName("  My Album (2026)  ").CleanName == "My Album (2026)"
+          && DeviceFileOps.ValidateEntryName("ümlaut_📸.jpg").CleanName == "ümlaut_📸.jpg"
+          && DeviceFileOps.ValidateEntryName("").CleanName == null
+          && DeviceFileOps.ValidateEntryName(".").CleanName == null
+          && DeviceFileOps.ValidateEntryName("..").CleanName == null
+          && DeviceFileOps.ValidateEntryName("a/b").CleanName == null
+          && DeviceFileOps.ValidateEntryName(@"a\b").CleanName == null
+          && DeviceFileOps.ValidateEntryName("bad\nname").CleanName == null,
+          "DeviceFileOps.ValidateEntryName validates clean names and rejects unsafe ones");
+
+    Check(DeviceFileOps.IsSameOrDescendantPath("/sdcard/A", "/sdcard/A")
+          && DeviceFileOps.IsSameOrDescendantPath("/sdcard/A", "/sdcard/A/B")
+          && !DeviceFileOps.IsSameOrDescendantPath("/sdcard/A", "/sdcard/AB"),
+          "DeviceFileOps.IsSameOrDescendantPath prevents folder self-move/copy without false positives");
+
+    Check(DeviceFileOps.ShellQuote("a 'b' $c; ls") == "'a '\\''b'\\'' $c; ls'", "DeviceFileOps.ShellQuote escapes POSIX single quotes safely");
+
+    var crumbsSd = DeviceFileOps.BuildBreadcrumbs("/sdcard/DCIM/Camera");
+    var crumbsEm = DeviceFileOps.BuildBreadcrumbs("/storage/emulated/0/Download");
+    var crumbsSys = DeviceFileOps.BuildBreadcrumbs("/data/local/tmp");
+    Check(crumbsSd.Count == 3 && crumbsSd[0].Label == "Internal storage" && crumbsSd[0].Path == "/sdcard" && crumbsSd[2].IsLast
+          && crumbsEm.Count == 2 && crumbsEm[0].Path == "/storage/emulated/0" && crumbsEm[1].Label == "Download"
+          && crumbsSys.Count == 4 && crumbsSys[0].Path == "/" && crumbsSys[3].Path == "/data/local/tmp",
+          "DeviceFileOps.BuildBreadcrumbs builds storage and root segments cleanly");
+
+    var dfNormal = "Filesystem      1K-blocks     Used Available Use% Mounted on\n/dev/fuse       112233440 55112200  57121240  50% /storage/emulated";
+    var dfWrapped = "Filesystem      1K-blocks     Used Available Use% Mounted on\n/dev/block/dm-52\n                1000      250       750  25% /sdcard";
+    var usage1 = DeviceFileOps.ParseStorageUsage(dfNormal);
+    var usage2 = DeviceFileOps.ParseStorageUsage(dfWrapped);
+    Check(usage1 is { TotalBytes: 112233440L * 1024, UsedBytes: 55112200L * 1024, FreeBytes: 57121240L * 1024 }
+          && usage2 is { TotalBytes: 1000L * 1024, FreeBytes: 750L * 1024, UsedPercent: 25.0 }
+          && DeviceFileOps.ParseStorageUsage("bad output") == null,
+          "DeviceFileOps.ParseStorageUsage parses standard and wrapped df -k output");
+
+    var testRoot = Path.Combine(Path.GetTempPath(), $"paneless-fileops-test-{Guid.NewGuid():n}");
+    var dlTestRoot = Path.Combine(Path.GetTempPath(), $"paneless-dlplan-test-{Guid.NewGuid():n}");
+    try
+    {
+        var folderA = Path.Combine(testRoot, "Trip");
+        var emptySub = Path.Combine(folderA, "Empty");
+        var nestedSub = Path.Combine(folderA, "Day 1");
+        Directory.CreateDirectory(emptySub);
+        Directory.CreateDirectory(nestedSub);
+        var rootFile = Path.Combine(testRoot, "notes.txt");
+        var f1 = Path.Combine(folderA, "cover.jpg");
+        var f2 = Path.Combine(nestedSub, "clip.mp4");
+        await File.WriteAllBytesAsync(rootFile, [1, 2, 3]);
+        await File.WriteAllBytesAsync(f1, [4, 5, 6, 7]);
+        await File.WriteAllBytesAsync(f2, [8, 9, 10, 11, 12]);
+
+        // Pass folderA + nestedSub + f2 simultaneously to verify deduplication and nested skipping.
+        var plan = DeviceFileOps.BuildUploadPlan([folderA, nestedSub, f2, rootFile], "/sdcard/Pictures");
+        Check(plan.RootFolderCount == 1 && plan.RootFileCount == 1
+              && plan.RemoteDirectories.SequenceEqual(["/sdcard/Pictures/Trip", "/sdcard/Pictures/Trip/Day 1", "/sdcard/Pictures/Trip/Empty"])
+              && plan.Files.Count == 3 && plan.TotalBytes == 12
+              && plan.Files.Any(f => f.RemotePath == "/sdcard/Pictures/Trip/Day 1/clip.mp4" && f.SizeBytes == 5)
+              && plan.Files.Any(f => f.RemotePath == "/sdcard/Pictures/notes.txt" && f.SizeBytes == 3),
+              "DeviceFileOps.BuildUploadPlan builds recursive upload plan preserving empty dirs and deduplicating overlapping paths");
+
+        var uploadProgressEvents = new List<TransferProgress>();
+        var upRes = await client.UploadPlanAsync(plan, p => uploadProgressEvents.Add(p));
+        Check(upRes == (3, 0, 3) && uploadProgressEvents.Count > 0 && uploadProgressEvents[^1].Percent == 100.0,
+              "DeviceHelperClient.UploadPlanAsync executes recursive folder upload with byte/file progress");
+
+        var dlPlan = await client.BuildDownloadPlanAsync(files!, dlTestRoot);
+        var dlProgressEvents = new List<TransferProgress>();
+        var dlRes = await client.DownloadPlanAsync(dlPlan, p => dlProgressEvents.Add(p));
+        Check(dlPlan.Files.Count == 2 && dlRes == (2, 0)
+              && File.Exists(Path.Combine(dlTestRoot, "Sub", "nested.txt"))
+              && File.Exists(Path.Combine(dlTestRoot, "IMG_1.jpg"))
+              && dlProgressEvents.Count > 0 && dlProgressEvents[^1].Percent == 100.0,
+              "DeviceHelperClient.BuildDownloadPlanAsync + DownloadPlanAsync downloads folders recursively with progress");
+    }
+    finally
+    {
+        try { if (Directory.Exists(testRoot)) Directory.Delete(testRoot, recursive: true); } catch { }
+        try { if (Directory.Exists(dlTestRoot)) Directory.Delete(dlTestRoot, recursive: true); } catch { }
+    }
 
     // Feature 4: Tasks & handoff
     var tasks = await client.ListTasksAsync();

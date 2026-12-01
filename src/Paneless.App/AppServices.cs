@@ -13,6 +13,7 @@ public sealed class AppServices
     public DeviceDirectory? Directory { get; }
     public MirrorManager? Mirrors { get; }
     public UnlockService? Unlock { get; }
+    public Services.BrowserBridgeServer? BrowserBridge { get; set; }
     public bool Demo { get; }
 
     public AppServices(bool demo)

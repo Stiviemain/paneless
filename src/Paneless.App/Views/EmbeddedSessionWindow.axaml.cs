@@ -20,13 +20,17 @@ public partial class EmbeddedSessionWindow : Window
     readonly EmbeddedTargetKind _kind;
     readonly string _targetId = "";
     readonly DispatcherTimer _syncTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    readonly DispatcherTimer _reconnectTimer = new() { Interval = TimeSpan.FromSeconds(3) };
 
     MirrorSession? _session;
     ToolbarViewModel? _toolbarVm;
     nint _job;
     nint _childHwnd;
     int _lastW, _lastH;
+    int _healthTick, _staleChecks;
+    bool _checkingHealth;
     string? _lastFailure;
+    string? _lastDeviceId;
     bool _starting;
     bool _closing;
     bool _firstStart = true;
@@ -56,6 +60,7 @@ public partial class EmbeddedSessionWindow : Window
             });
 
         _syncTimer.Tick += (_, _) => SyncTick();
+        _reconnectTimer.Tick += async (_, _) => await TryAutoReconnectAsync();
         Opened += (_, _) => _ = StartSessionAsync();
         Resized += (_, _) => SyncChildBounds();
         Activated += (_, _) => FocusEmbedded();
@@ -79,7 +84,11 @@ public partial class EmbeddedSessionWindow : Window
         return _services.KnownFor(_targetId)?.Name ?? _targetId;
     }
 
-    void OnRetryClick(object? sender, RoutedEventArgs e) => _ = StartSessionAsync();
+    void OnRetryClick(object? sender, RoutedEventArgs e)
+    {
+        _reconnectTimer.Stop();
+        _ = StartSessionAsync();
+    }
 
     void ShowStatus(string status, bool canRetry = false)
     {
@@ -139,7 +148,10 @@ public partial class EmbeddedSessionWindow : Window
         _lastFailure = null;
         _childHwnd = 0;
         _lastW = _lastH = 0;
+        _healthTick = _staleChecks = 0;
+        _checkingHealth = false;
         _fullscreenEnsured = false;
+        _reconnectTimer.Stop();
         _syncTimer.Stop();
         DetachToolbar();
 
@@ -176,6 +188,7 @@ public partial class EmbeddedSessionWindow : Window
                 deviceId = _targetId;
                 _remoteAppPackage = null;
             }
+            _lastDeviceId = deviceId;
 
             var deviceName = _services.KnownFor(deviceId)?.Name ?? deviceId;
             ShowStatus(Loc.F("Connecting to {0}…", deviceName));
@@ -238,9 +251,9 @@ public partial class EmbeddedSessionWindow : Window
             var size = _kind == EmbeddedTargetKind.Screen ? GetHostClientSize() : null;
             var session = _kind switch
             {
-                EmbeddedTargetKind.RemoteApp => _services.Mirrors.StartRemoteApp(serial, remoteApp!, $"{remoteApp!.Name} – {row.Name}", opts, embedded: true),
-                EmbeddedTargetKind.Screen => _services.Mirrors.StartScreen(serial, row.Name, opts, embedded: true, embeddedSize: size),
-                _ => _services.Mirrors.Start(serial, row.Name, opts, embedded: true),
+                EmbeddedTargetKind.RemoteApp => _services.Mirrors.StartRemoteApp(serial, remoteApp!, $"{remoteApp!.Name} – {row.Name}", opts, embedded: true, deviceId: row.GroupId),
+                EmbeddedTargetKind.Screen => _services.Mirrors.StartScreen(serial, row.Name, opts, embedded: true, embeddedSize: size, deviceId: row.GroupId),
+                _ => _services.Mirrors.Start(serial, row.Name, opts, embedded: true, deviceId: row.GroupId),
             };
             _session = session;
             Win32.AssignToJob(_job, session.Process);
@@ -294,10 +307,63 @@ public partial class EmbeddedSessionWindow : Window
             _syncTimer.Stop();
             _childHwnd = 0;
             DetachToolbar();
-            ShowStatus(_lastFailure ?? Loc.T("The session ended."), canRetry: true);
+            if (_session != null && (_session.Disconnected || _session.ReconnectRequested)
+                && DeviceDirectory.IsNetworkSerial(_session.Serial) && _lastDeviceId != null)
+            {
+                ShowStatus(Loc.F("Connection lost — waiting for {0} to reconnect…", TitleText.Text), canRetry: true);
+                _reconnectTimer.Start();
+            }
+            else
+            {
+                ShowStatus(_lastFailure ?? Loc.T("The session ended."), canRetry: true);
+            }
             return;
         }
+
+        if (DeviceDirectory.IsNetworkSerial(_session.Serial) && DateTime.UtcNow - _session.Started > TimeSpan.FromSeconds(8))
+        {
+            if (++_healthTick >= 15)
+            {
+                _healthTick = 0;
+                _ = CheckSessionHealthAsync(_session);
+            }
+        }
         SyncChildBounds();
+    }
+
+    async Task CheckSessionHealthAsync(MirrorSession s)
+    {
+        if (_checkingHealth || _closing || _services?.Adb == null) return;
+        _checkingHealth = true;
+        try
+        {
+            var devices = await _services.Adb.GetDevicesAsync();
+            if (_closing || _session != s) return;
+            var ok = devices.Any(d => string.Equals(d.Serial, s.Serial, StringComparison.OrdinalIgnoreCase) && d.State == "device");
+            if (ok) { _staleChecks = 0; return; }
+            if (++_staleChecks < 2) return;
+            _staleChecks = 0;
+            MirrorManager.StopForReconnect(s);
+            try { await _services.Adb.DisconnectAsync(s.Serial); } catch { }
+        }
+        catch { }
+        finally { _checkingHealth = false; }
+    }
+
+    async Task TryAutoReconnectAsync()
+    {
+        if (_closing || _starting || _services?.Directory == null || _lastDeviceId == null) return;
+        try
+        {
+            var rows = await _services.Directory.GetRowsAsync(new HashSet<string>());
+            if (_closing || _starting) return;
+            if (rows.Any(r => (r.GroupId == _lastDeviceId || r.Serial == _lastDeviceId) && r.CanMirror))
+            {
+                _reconnectTimer.Stop();
+                await StartSessionAsync();
+            }
+        }
+        catch { }
     }
 
     void SyncChildBounds()
@@ -338,6 +404,7 @@ public partial class EmbeddedSessionWindow : Window
     {
         if (_closing) return;
         _closing = true;
+        _reconnectTimer.Stop();
         _syncTimer.Stop();
         DetachToolbar();
         if (_session is { } s)

@@ -389,6 +389,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     public Func<string, Task<string?>>? PickSaveFileAsync { get; set; }
     public Func<Task<string?>>? PickOpenFileAsync { get; set; }
     public Func<string, string, string?, Task<bool>>? ConfirmAsync { get; set; }
+    public Action? OpenOnboarding { get; set; }
+    public Func<Task<string?>>? OpenBrowserHubAsync { get; set; }
+    public Action<bool, int>? BrowserServerChanged { get; set; }
 
     [ObservableProperty] public partial string Category { get; set; } = "General";
     public bool IsGeneral => Category == "General";
@@ -424,6 +427,24 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool KeepScreensOn { get => G.KeepScreensOn; set { G.KeepScreensOn = value; Save(); OnPropertyChanged(); } }
     public bool Audio { get => G.Audio; set { G.Audio = value; Save(); OnPropertyChanged(); } }
     public bool OnTop { get => G.OnTop; set { G.OnTop = value; Save(); OnPropertyChanged(); } }
+    public bool BrowserServerKeepReady
+    {
+        get => G.BrowserServerKeepReady;
+        set { G.BrowserServerKeepReady = value; Save(); OnPropertyChanged(); BrowserServerChanged?.Invoke(G.BrowserServerKeepReady, G.BrowserServerPort); }
+    }
+    public decimal? BrowserServerPort
+    {
+        get => G.BrowserServerPort;
+        set
+        {
+            var p = value is { } v ? Math.Clamp((int)v, 1024, 65535) : 47831;
+            if (G.BrowserServerPort == p) return;
+            G.BrowserServerPort = p;
+            Save();
+            OnPropertyChanged();
+            BrowserServerChanged?.Invoke(G.BrowserServerKeepReady, G.BrowserServerPort);
+        }
+    }
 
     public bool ClipboardSync { get => G.ClipboardSync; set { G.ClipboardSync = value; Save(); OnPropertyChanged(); } }
     public bool AutoDownloadMedia { get => G.AutoDownloadMedia; set { G.AutoDownloadMedia = value; Save(); OnPropertyChanged(); } }
@@ -446,10 +467,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string DisconnectInBackgroundHint => Loc.T("Saves phone battery when Paneless is minimized or in the notification area by dropping idle Wi-Fi connections after 5 minutes (unless a mirror, app window, tool or background sync is active). Reconnects automatically when you open Paneless or launch a shortcut.");
     public string CloseToTrayHint => Loc.T("Shortcuts, auto-connect and on-connect scripts keep working. Quit from the notification-area icon.");
     public string AutoUpdateHint => Loc.T("Paneless looks for a new version at start-up and every few hours, downloads it in the background and installs it when you close Paneless.");
+    public string BrowserServerKeepReadyHint => Loc.T("Keeps the localhost web listener ready while Paneless runs (so saved browser bookmarks work anytime). Uses zero ADB or phone battery until you open a tab.");
 
     public string VersionText => $"Paneless {AppServices.Version}";
     [RelayCommand] void OpenLogsFolder() => Reveal.Folder(AppPaths.LogDir);
     [RelayCommand] void OpenDataFolder() => Reveal.Folder(AppPaths.DataDir);
+    [RelayCommand] void ShowOnboarding() => OpenOnboarding?.Invoke();
+    [RelayCommand] async Task OpenBrowserHub()
+    {
+        if (OpenBrowserHubAsync == null) return;
+        var err = await OpenBrowserHubAsync();
+        if (err != null) UpdateStatus = err;
+    }
 
     /// <summary>Appearance: applies immediately to every open window.</summary>
     public IReadOnlyList<Choice> ThemeChoices { get; } = Paneless.App.Theme.Modes.Select(m => new Choice(Loc.T(m.Name), m.Code)).ToList();
@@ -547,6 +576,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(KeepScreensOn));
         OnPropertyChanged(nameof(Audio));
         OnPropertyChanged(nameof(OnTop));
+        OnPropertyChanged(nameof(BrowserServerKeepReady));
+        OnPropertyChanged(nameof(BrowserServerPort));
         OnPropertyChanged(nameof(ClipboardSync));
         OnPropertyChanged(nameof(AutoDownloadMedia));
         OnPropertyChanged(nameof(AutoCopyOtp));

@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     bool _restoring;
     bool _opened;
 
+    public bool SuppressAutoOnboarding { get; set; }
+
     public MainWindow() => InitializeComponent();   // for the XAML previewer
 
     public MainWindow(AppServices services) : this()
@@ -85,18 +87,19 @@ public partial class MainWindow : Window
             Vm.PickFilesAsync = PickFilesAsync;
             Vm.ExportDevicesAsync = ExportDevicesAsync;
             Vm.ArrangeWindows = sessions => { if (OperatingSystem.IsWindows()) WindowArranger.Arrange(sessions, TryGetPlatformHandle()?.Handle ?? 0); };
-            // Remember where camera windows are, so one the device cuts off (e.g. when it rotates) reopens in place.
+            // Remember where windows are (cameras, mirrors, second screens), so disconnects reopen in place.
             if (OperatingSystem.IsWindows() && _services?.Mirrors is { } mm)
             {
                 var track = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
                 track.Tick += (_, _) =>
                 {
                     if (!OperatingSystem.IsWindows()) return;
-                    foreach (var cam in mm.Sessions.Where(x => x.Kind == SessionKind.Camera))
+                    foreach (var s in mm.Sessions.Where(x => x.Kind is SessionKind.Camera or SessionKind.Mirror or SessionKind.Screen))
                     {
-                        try { cam.Process.Refresh(); } catch { continue; }
-                        if (cam.Process.MainWindowHandle is var h and not 0 && !Platform.Win32.IsIconic(h) && Platform.Win32.ClientBounds(h) is { } c)
-                            mm.LastWindow[cam] = (c.Left, c.Top, c.Right - c.Left, c.Bottom - c.Top);
+                        try { s.Process.Refresh(); } catch { continue; }
+                        if (s.Process.MainWindowHandle is var h and not 0 && !Platform.Win32.IsIconic(h) && !Platform.Win32.IsZoomed(h)
+                            && Platform.Win32.ClientBounds(h) is { } c && c.Right - c.Left > 100 && c.Bottom - c.Top > 100)
+                            mm.LastWindow[s] = (c.Left, c.Top, c.Right - c.Left, c.Bottom - c.Top);
                     }
                 };
                 track.Start();
@@ -194,6 +197,8 @@ public partial class MainWindow : Window
             FillMoveMenu();
             Vm.Groups.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(FillMoveMenu);
             Vm.ShowGroups = group => ShowGroups(group);
+            Vm.ShowOnboarding = () => ShowOnboarding();
+            Vm.BeforeNetworkReconnectStop = CaptureSessionBounds;
             Vm.ShowPairDialog = ShowPairAsync;
             Vm.ShowUnlockDialog = ShowUnlockAsync;
             Vm.ShowScripts = keys => ShowScripts(keys);
@@ -205,14 +210,24 @@ public partial class MainWindow : Window
             Vm.PromptAsync = (title, message, initial) => PromptWindow.AskAsync(this, title, message, initial);
             Vm.ConfirmAsync = (title, message) => ConfirmWindow.AskAsync(this, title, message, null, Loc.T("Delete"));
             Vm.ListSynced += RestoreSelection;
+            if (_services?.Mirrors is { } mirrors)
+                mirrors.NetworkDisconnected += s => Avalonia.Threading.Dispatcher.UIThread.Post(() => QueueNetworkReconnect(s));
+            Vm.DevicesChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(TryProcessPendingReconnects);
             SetUpPages(Vm);
             await Vm.StartAsync();
+            MaybeShowFirstRunOnboarding();
         };
     }
 
     MainViewModel? Vm => DataContext as MainViewModel;
 
     void OpenLink(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => AppLinks.OpenTag(sender, e);
+
+    void OpenOnboardingFromFlyout(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        AddDeviceButton.Flyout?.Hide();
+        ShowOnboarding();
+    }
 
     static bool IsInHeading(object? source) => (source as StyledElement)?.DataContext is GroupHeaderViewModel;
 
@@ -333,11 +348,21 @@ public partial class MainWindow : Window
         {
             ConfirmAsync = (t, m) => ConfirmWindow.AskAsync(this, t, m, null, Localization.Loc.T("Remove")),
             ExportConnectionsAsync = ExportRemoteAppsAsync,
+            OpenAppInBrowserAsync = app => s.BrowserBridge!.OpenTargetInBrowserAsync(ExportEntryKind.RemoteApp, app.Id),
+            WaitUntilWindowVisibleAsync = id => WaitUntilRemoteAppWindowVisibleAsync(id, TimeSpan.FromSeconds(12)),
         };
+        s.BrowserBridge = new Services.BrowserBridgeServer(s, vm);
+        vm.OpenInBrowserAsync = (kind, id) => s.BrowserBridge.OpenTargetInBrowserAsync(kind, id);
+        if (s.Data.Settings.BrowserServerKeepReady)
+            _ = s.BrowserBridge.SyncKeepReadyAsync(true, s.Data.Settings.BrowserServerPort);
+
         SettingsPage.DataContext = Settings = new SettingsViewModel(s)
         {
             CheckUpdatesAsync = async () => (await Updates.CheckAsync(s, interactive: true)).Message,
             ConfirmAsync = (title, message, confirmLabel) => ConfirmWindow.AskAsync(this, title, message, null, confirmLabel ?? Loc.T("Go ahead")),
+            OpenOnboarding = () => ShowOnboarding(),
+            OpenBrowserHubAsync = () => s.BrowserBridge.OpenHubInBrowserAsync(),
+            BrowserServerChanged = (keepReady, port) => _ = s.BrowserBridge.SyncKeepReadyAsync(keepReady, port),
             PickSaveFileAsync = async suggestedName =>
             {
                 var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -395,6 +420,7 @@ public partial class MainWindow : Window
         };
         vm.IsDeviceBusyInUi = row =>
             HasOpenWindowForKey(row.Key)
+            || (s.BrowserBridge?.HasActiveSessionFor(row.GroupId) == true)
             || (row.Serial != null && _helperCoord?.HasActiveWatchers(row.Serial) == true)
             || (row.Serial != null && Logs is { IsRunning: true } && Logs.Device?.Serial == row.Serial);
 
@@ -417,7 +443,17 @@ public partial class MainWindow : Window
             if (vm.IsSettingsPage) Settings?.RefreshFromStore();
         };
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty || e.Property == WindowStateProperty) UpdateActive(); };
-        Closed += (_, _) => { Wall?.SetActive(false); Logs?.Dispose(); _mcp?.Stop(); _helperCoord?.Dispose(); };
+        Closed += (_, _) =>
+        {
+            Wall?.SetActive(false);
+            Logs?.Dispose();
+            _mcp?.Stop();
+            _helperCoord?.Dispose();
+            if (s.BrowserBridge != null) _ = s.BrowserBridge.DisposeAsync();
+            _pendingReconnects.Clear();
+            foreach (var p in _launchPills.ToList()) p.CloseSafe();
+            _launchPills.Clear();
+        };
     }
 
     /// <summary>Remote app windows: give each its own icon and taskbar button once it shows, remember where it is, and
@@ -427,6 +463,8 @@ public partial class MainWindow : Window
     {
         var open = new Dictionary<MirrorSession, (RemoteApp App, int Dressed, bool FullscreenEnsured)>();
         var reopening = new HashSet<string>();
+        var pendingReopen = new Dictionary<string, bool>();
+        vm.RemoteAppClientLimit = () => Platform.Win32.WorkAreaClientLimit(TryGetPlatformHandle()?.Handle ?? 0);
         vm.RemoteAppStarted = (session, app) =>
         {
             open[session] = (app, 0, false);
@@ -435,40 +473,77 @@ public partial class MainWindow : Window
         if (RemoteApps != null)
             RemoteApps.ReopenLiveWindowAsync = async (app, applyConfiguredShape) =>
             {
-                if (!reopening.Add(app.Id)) return;
+                if (!reopening.Add(app.Id))
+                {
+                    pendingReopen[app.Id] = pendingReopen.GetValueOrDefault(app.Id) || applyConfiguredShape;
+                    return;
+                }
                 try
                 {
-                    var session = _services?.Mirrors?.RemoteAppSession(app.Id);
-                    if (session == null) return;
-                    nint h = 0;
-                    try { session.Process.Refresh(); h = session.Process.MainWindowHandle; } catch { }
-
-                    if (applyConfiguredShape)
+                    while (true)
                     {
-                        var (tw, th) = app.DisplaySize();
-                        app.Window = h != 0 && Platform.Win32.ComputeClientPlaceOnScreen(h, tw, th) is { } place
-                            ? new WindowPlace { X = place.X, Y = place.Y, W = place.W, H = place.H }
-                            : null;
-                    }
-                    else if (h != 0 && !Platform.Win32.IsIconic(h) && Platform.Win32.ClientBounds(h) is { } c
-                             && c.Right - c.Left > 100 && c.Bottom - c.Top > 100)
-                    {
-                        app.Window = new WindowPlace { X = c.Left, Y = c.Top, W = c.Right - c.Left, H = c.Bottom - c.Top };
-                    }
-                    _services?.RemoteApps.Save();
+                        var session = _services?.Mirrors?.RemoteAppSession(app.Id);
+                        if (session == null) break;
+                        nint h = 0;
+                        try { session.Process.Refresh(); h = session.Process.MainWindowHandle; } catch { }
 
-                    // Reopen cleanly with the new --new-display size/DPI instead of overriding density live
-                    // (live `wm density` conflicts with scrcpy --flex-display and leaves stale input hitboxes).
-                    open.Remove(session);
-                    session.SuppressLockOnClose = true;
-                    MirrorManager.Stop(session);
-                    await Task.Run(() => { try { session.Process.WaitForExit(2000); } catch { } });
-                    await Task.Delay(250);
-                    await vm.OpenRemoteAppAsync(app);
+                        if (applyConfiguredShape)
+                        {
+                            var (tw, th) = app.DisplaySize();
+                            app.Window = h != 0 && Platform.Win32.ComputeClientPlaceOnScreen(h, tw, th) is { } place
+                                ? new WindowPlace { X = place.X, Y = place.Y, W = place.W, H = place.H }
+                                : null;
+                        }
+                        else if (h != 0 && session.DisplayId != null && !Platform.Win32.IsIconic(h) && !Platform.Win32.IsZoomed(h)
+                                 && Platform.Win32.ClientBounds(h) is { } c
+                                 && c.Right - c.Left >= 320 && c.Bottom - c.Top >= 320)
+                        {
+                            app.Window = new WindowPlace { X = c.Left, Y = c.Top, W = c.Right - c.Left, H = c.Bottom - c.Top };
+                        }
+                        _services?.RemoteApps.Save();
+
+                        // Close gracefully first so scrcpy/Android tear down the virtual display and activity cleanly.
+                        open.Remove(session);
+                        session.StoppedByUs = true;
+                        session.SuppressLockOnClose = true;
+                        var closedCleanly = h != 0 && Platform.Win32.CloseWindowGracefully(h)
+                            && await Task.Run(() => { try { return session.Process.WaitForExit(1500); } catch { return true; } });
+                        if (!closedCleanly)
+                        {
+                            MirrorManager.Stop(session);
+                            await Task.Run(() => { try { session.Process.WaitForExit(1500); } catch { } });
+                        }
+                        await Task.Delay(400);
+
+                        if (pendingReopen.Remove(app.Id, out var duringClose) && duringClose)
+                        {
+                            app.Window = null;
+                            _services?.RemoteApps.Save();
+                        }
+
+                        var err = await vm.OpenRemoteAppAsync(app, unlock: false);
+                        if (err == null) await Task.Delay(600);
+                        if (err != null || _services?.Mirrors?.RemoteAppSession(app.Id) == null)
+                        {
+                            await Task.Delay(600);
+                            await vm.OpenRemoteAppAsync(app, unlock: false);
+                        }
+                        RemoteApps?.UpdateStates();
+
+                        if (!pendingReopen.Remove(app.Id, out var queuedApply)) break;
+                        for (var i = 0; i < 16; i++)
+                        {
+                            var next = _services?.Mirrors?.RemoteAppSession(app.Id);
+                            if (next == null || next.DisplayId != null) break;
+                            await Task.Delay(150);
+                        }
+                        applyConfiguredShape = queuedApply;
+                    }
                 }
                 finally
                 {
                     reopening.Remove(app.Id);
+                    pendingReopen.Remove(app.Id);
                 }
             };
         if (_services?.Mirrors != null)
@@ -506,7 +581,9 @@ public partial class MainWindow : Window
                     catch { /* cosmetic: the app works without it */ }
                 }
                 int curW = 0, curH = 0;
-                if (!Platform.Win32.IsIconic(h) && Platform.Win32.ClientBounds(h) is { } c && c.Right - c.Left > 100 && c.Bottom - c.Top > 100)
+                if (!reopening.Contains(app.Id) && session.DisplayId != null && dressed >= 2
+                    && !Platform.Win32.IsIconic(h) && !Platform.Win32.IsZoomed(h)
+                    && Platform.Win32.ClientBounds(h) is { } c && c.Right - c.Left >= 320 && c.Bottom - c.Top >= 320)
                 {
                     curW = c.Right - c.Left;
                     curH = c.Bottom - c.Top;
@@ -534,11 +611,193 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
+    readonly List<LaunchStatusWindow> _launchPills = [];
+    readonly List<PendingReconnect> _pendingReconnects = [];
+
+    sealed class PendingReconnect
+    {
+        public required SessionKind Kind { get; init; }
+        public required string DeviceId { get; init; }
+        public string? RemoteAppId { get; init; }
+        public required string DisplayName { get; init; }
+        public (int X, int Y, int W, int H)? LastWindow { get; init; }
+        public required LaunchStatusWindow Pill { get; init; }
+        public DateTime ExpiresAt { get; init; }
+        public DateTime NextAttemptAt { get; set; }
+        public bool InFlight { get; set; }
+    }
+
+    void CaptureSessionBounds(MirrorSession s)
+    {
+        if (!OperatingSystem.IsWindows() || _services?.Mirrors is not { } mm) return;
+        try { s.Process.Refresh(); } catch { return; }
+        if (s.Process.MainWindowHandle is not (var h and not 0) || Platform.Win32.IsIconic(h) || Platform.Win32.IsZoomed(h)) return;
+        if (Platform.Win32.ClientBounds(h) is not { } c || c.Right - c.Left <= 100 || c.Bottom - c.Top <= 100) return;
+
+        var rect = (c.Left, c.Top, c.Right - c.Left, c.Bottom - c.Top);
+        mm.LastWindow[s] = rect;
+        if (s.RemoteAppId != null && _services.RemoteApps.Get(s.RemoteAppId) is { } app && rect.Item3 >= 320 && rect.Item4 >= 320)
+        {
+            app.Window = new WindowPlace { X = rect.Left, Y = rect.Top, W = rect.Item3, H = rect.Item4 };
+            _services.RemoteApps.Save();
+        }
+    }
+
+    bool IsSessionAlreadyOpen(SessionKind kind, string deviceId, string? remoteAppId)
+    {
+        if (_services?.Mirrors is not { } mm) return false;
+        if (kind == SessionKind.App && remoteAppId != null) return mm.RemoteAppSession(remoteAppId) != null;
+        return mm.Sessions.Any(s => s.IsRunning && !s.StoppedByUs && s.Kind == kind && s.DeviceId == deviceId);
+    }
+
+    void QueueNetworkReconnect(MirrorSession s)
+    {
+        if (_services == null || _services.Demo || Vm == null || _services.Mirrors is not { } mm) return;
+        if (string.IsNullOrEmpty(s.DeviceId)) return;
+        if (IsSessionAlreadyOpen(s.Kind, s.DeviceId, s.RemoteAppId)) return;
+        if (_pendingReconnects.Any(p => p.Kind == s.Kind && p.DeviceId == s.DeviceId && p.RemoteAppId == s.RemoteAppId)) return;
+
+        mm.LastWindow.TryGetValue(s, out var lastWindow);
+        (int X, int Y, int W, int H)? place = lastWindow.W > 100 && lastWindow.H > 100 ? lastWindow : null;
+
+        RemoteApp? app = s.RemoteAppId != null ? _services.RemoteApps.Get(s.RemoteAppId) : null;
+        if (s.RemoteAppId != null && app == null) return;
+
+        var displayName = app?.Name ?? _services.KnownFor(s.DeviceId)?.Name ?? s.Name;
+        var icon = app != null
+            ? (RemoteAppIcons.Load(app.Id) ?? RemoteAppIcons.LetterTile(app.Name, 64))
+            : RemoteAppIcons.FromPng(RemoteAppIcons.PanelessPng(64));
+
+        var pill = new LaunchStatusWindow(displayName, icon, Loc.T("Connection lost — waiting to reconnect…"), _launchPills.Count);
+        var entry = new PendingReconnect
+        {
+            Kind = s.Kind,
+            DeviceId = s.DeviceId,
+            RemoteAppId = s.RemoteAppId,
+            DisplayName = displayName,
+            LastWindow = place,
+            Pill = pill,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(30),
+            NextAttemptAt = DateTime.UtcNow,
+        };
+
+        _launchPills.Add(pill);
+        _pendingReconnects.Add(entry);
+        pill.Closed += (_, _) => _launchPills.Remove(pill);
+        pill.DismissedByUser += () => _pendingReconnects.Remove(entry);
+        pill.Show();
+        Vm.Report(Loc.F("{0} left the network — will reconnect when it's back.", displayName), StatusKind.Warn);
+    }
+
+    void TryProcessPendingReconnects()
+    {
+        if (Vm == null || _pendingReconnects.Count == 0) return;
+        var now = DateTime.UtcNow;
+        foreach (var p in _pendingReconnects.ToList())
+        {
+            if (now >= p.ExpiresAt || IsSessionAlreadyOpen(p.Kind, p.DeviceId, p.RemoteAppId))
+            {
+                _pendingReconnects.Remove(p);
+                p.Pill.CloseSafe();
+                continue;
+            }
+            if (p.InFlight || now < p.NextAttemptAt) continue;
+            if (Vm.NetworkRows.Any(r => r.GroupId == p.DeviceId && r.CanMirror))
+                _ = ReconnectPendingAsync(p);
+        }
+    }
+
+    async Task ReconnectPendingAsync(PendingReconnect p)
+    {
+        if (Vm == null) return;
+        p.InFlight = true;
+        try
+        {
+            p.Pill.SetStage(Loc.F("Reconnecting to {0}…", p.DisplayName));
+            var err = await Vm.ReconnectSessionAsync(p.Kind, p.DeviceId, p.RemoteAppId, p.LastWindow,
+                onStage: st => p.Pill.SetStage(st));
+            if (!_pendingReconnects.Contains(p)) return;
+
+            if (err == null)
+            {
+                await WaitUntilSessionVisibleAsync(p.Kind, p.DeviceId, p.RemoteAppId, TimeSpan.FromSeconds(12));
+                _pendingReconnects.Remove(p);
+                p.Pill.CloseSafe();
+                Vm.Report(Loc.F("Reconnected to {0}.", p.DisplayName), StatusKind.Ok);
+            }
+            else
+            {
+                p.NextAttemptAt = DateTime.UtcNow.AddSeconds(4);
+                p.Pill.SetStage(Loc.T("Connection lost — waiting to reconnect…"));
+            }
+        }
+        finally
+        {
+            p.InFlight = false;
+        }
+    }
+
+    async Task WaitUntilSessionVisibleAsync(SessionKind kind, string deviceId, string? remoteAppId, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var session = kind == SessionKind.App && remoteAppId != null
+                ? _services?.Mirrors?.RemoteAppSession(remoteAppId)
+                : _services?.Mirrors?.Sessions.FirstOrDefault(s => s.IsRunning && !s.StoppedByUs && s.Kind == kind && s.DeviceId == deviceId);
+            if (session == null || !session.IsRunning) return;
+            if (OperatingSystem.IsWindows())
+            {
+                nint h = 0;
+                try { session.Process.Refresh(); h = session.Process.MainWindowHandle; } catch { }
+                if (h != 0 && Platform.Win32.IsWindowVisible(h)) return;
+            }
+            else if (session.DisplayId != null)
+            {
+                return;
+            }
+            await Task.Delay(120);
+        }
+    }
+
+    async Task WaitUntilRemoteAppWindowVisibleAsync(string appId, TimeSpan timeout)
+        => await WaitUntilSessionVisibleAsync(SessionKind.App, "", appId, timeout);
+
     /// <summary>A shortcut asked for a remote app (Paneless may have just started hidden).</summary>
     public async Task OpenRemoteAppFromShortcutAsync(string id)
     {
         if (Vm == null) return;
-        var why = await Vm.OpenRemoteAppByIdAsync(id);
+        string? why;
+        if (_services?.Mirrors?.RemoteAppSession(id) != null || _services?.RemoteApps.Get(id) is not { } app)
+        {
+            why = await Vm.OpenRemoteAppByIdAsync(id);
+        }
+        else if (app.OpenInBrowser && _services?.BrowserBridge != null)
+        {
+            why = await _services.BrowserBridge.OpenTargetInBrowserAsync(ExportEntryKind.RemoteApp, app.Id);
+        }
+        else
+        {
+            var icon = RemoteAppIcons.Load(app.Id) ?? RemoteAppIcons.LetterTile(app.Name, 64);
+            var pill = new LaunchStatusWindow(app.Name, icon, Loc.F("Looking for {0}…", Vm.DeviceNameFor(app)), _launchPills.Count);
+            _launchPills.Add(pill);
+            pill.Closed += (_, _) => _launchPills.Remove(pill);
+            pill.Show();
+            try
+            {
+                why = await Vm.OpenRemoteAppByIdAsync(id, onStage: s => pill.SetStage(s));
+                if (why == null && _services is { Demo: false })
+                {
+                    pill.SetStage(Loc.T("Opening window…"));
+                    await WaitUntilRemoteAppWindowVisibleAsync(id, TimeSpan.FromSeconds(12));
+                }
+            }
+            finally
+            {
+                _launchPills.Remove(pill);
+                pill.CloseSafe();
+            }
+        }
         if (why == null) return;
         if (IsVisible) { Vm.Page = "RemoteApps"; return; }
         Toast.Show("Paneless", why);
@@ -621,10 +880,22 @@ public partial class MainWindow : Window
         var path = file?.TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return null;
 
-        var exe = AppPaths.ExecutablePath;
-        if (OperatingSystem.IsWindows()) exe = Platform.Win32.GetShortPath(exe);
+        var isBookmarks = choice.Exporter.Id == "browser-bookmarks";
+        var exe = isBookmarks
+            ? $"http://127.0.0.1:{Math.Clamp(_services.Data.Settings.BrowserServerPort, 1024, 65535)}"
+            : AppPaths.ExecutablePath;
+        if (!isBookmarks && OperatingSystem.IsWindows()) exe = Platform.Win32.GetShortPath(exe);
         var content = choice.Exporter.Export(entries, exe, choice.DisplayMode, choice.RootFolder);
         await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        if (isBookmarks && !_services.Data.Settings.BrowserServerKeepReady)
+        {
+            _services.Data.Settings.BrowserServerKeepReady = true;
+            _services.SaveSettings();
+            if (_services.BrowserBridge != null)
+                _ = _services.BrowserBridge.SyncKeepReadyAsync(true, _services.Data.Settings.BrowserServerPort);
+            Settings?.RefreshFromStore();
+        }
         return Loc.F("Exported {0} to {1}.", summary, Path.GetFileName(path));
     }
 
@@ -823,6 +1094,51 @@ public partial class MainWindow : Window
         var picked = 0;
         for (var i = 0; i < Vm.Items.Count && picked < n; i++)
             if (Vm.Items[i] is DeviceItemViewModel) { sel.Select(i); picked++; }
+    }
+
+    OnboardingWindow? _onboarding;
+
+    /// <summary>Opens (or brings forward) the quick setup guide for USB and Wireless debugging.</summary>
+    public OnboardingWindow ShowOnboarding(int initialStep = 0)
+    {
+        if (_onboarding != null)
+        {
+            _onboarding.Activate();
+            if (initialStep is >= 0 and <= 3 && _onboarding.DataContext is OnboardingViewModel existing)
+                existing.Step = initialStep;
+            return _onboarding;
+        }
+        var vm = new OnboardingViewModel(_services!, Vm!, initialStep);
+        var w = new OnboardingWindow { DataContext = vm };
+        vm.Close = () => w.Close();
+        vm.OpenPairDialog = () => { if (Vm?.PairCommand.CanExecute(null) == true) Vm.PairCommand.Execute(null); };
+        _onboarding = w;
+        w.Closed += (_, _) =>
+        {
+            _onboarding = null;
+            MarkOnboardingCompleted();
+        };
+        w.Show(this);
+        return w;
+    }
+
+    void MarkOnboardingCompleted()
+    {
+        if (_services == null || _services.Demo || _services.Data.Settings.OnboardingCompleted) return;
+        _services.Data.Settings.OnboardingCompleted = true;
+        try { _services.Data.SaveSettings(); } catch { }
+    }
+
+    void MaybeShowFirstRunOnboarding()
+    {
+        if (SuppressAutoOnboarding || _services == null || _services.Demo || _services.Data.Settings.OnboardingCompleted) return;
+        // Existing users with saved devices, groups or remote apps don't need the first-run guide popped up automatically.
+        if (_services.Data.Known.Count > 0 || _services.Groups.Any || _services.RemoteApps.All.Count > 0)
+        {
+            MarkOnboardingCompleted();
+            return;
+        }
+        ShowOnboarding();
     }
 
     async Task ShowPairAsync(string? prefill)

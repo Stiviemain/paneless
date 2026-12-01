@@ -406,13 +406,14 @@ public sealed class DeviceHelperClient : IAsyncDisposable
 
     // ---------------------------------------------------------------- typed helpers (Step 3: Files & media)
 
-    public async Task<List<DeviceFileEntry>?> ListFilesAsync(string path, string sort = "name", bool includeHidden = false, CancellationToken ct = default)
+    public async Task<List<DeviceFileEntry>?> ListFilesAsync(string path, string sort = "name", bool includeHidden = false, int limit = 2000, CancellationToken ct = default)
     {
         var res = await CallAsync("files_ls", new JsonObject
         {
             ["path"] = path,
             ["sort"] = sort,
             ["includeHidden"] = includeHidden,
+            ["limit"] = Math.Clamp(limit, 10, 2000),
         }, timeout: TimeSpan.FromSeconds(15), ct: ct);
         if (!res.Ok || res.Data["entries"] is not JsonArray arr) return null;
         var list = new List<DeviceFileEntry>(arr.Count);
@@ -453,6 +454,7 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             {
                 while (true)
                 {
+                    ct.ThrowIfCancellationRequested();
                     var res = await CallAsync("files_read", new JsonObject
                     {
                         ["path"] = remotePath,
@@ -473,6 +475,11 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             File.Move(tmp, localPath, overwrite: true);
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
+        }
         catch
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
@@ -487,22 +494,34 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         if (!fi.Exists) return false;
         var buf = new byte[chunk];
         long offset = 0;
-        await using var fs = File.OpenRead(localPath);
-        do
+        try
         {
-            var n = await fs.ReadAsync(buf, ct);
-            var slice = n == buf.Length ? buf : buf[..n];
-            var res = await CallAsync("files_write", new JsonObject
+            await using var fs = File.OpenRead(localPath);
+            do
             {
-                ["path"] = remotePath,
-                ["offset"] = offset,
-                ["truncate"] = offset == 0,
-            }, slice, timeout: TimeSpan.FromSeconds(30), ct: ct);
-            if (!res.Ok) return false;
-            offset += n;
-            progress?.Invoke(offset, fi.Length);
-        } while (offset < fi.Length);
-        return true;
+                ct.ThrowIfCancellationRequested();
+                var n = await fs.ReadAsync(buf, ct);
+                var slice = n == buf.Length ? buf : buf[..n];
+                var res = await CallAsync("files_write", new JsonObject
+                {
+                    ["path"] = remotePath,
+                    ["offset"] = offset,
+                    ["truncate"] = offset == 0,
+                }, slice, timeout: TimeSpan.FromSeconds(30), ct: ct);
+                if (!res.Ok) return false;
+                offset += n;
+                progress?.Invoke(offset, fi.Length);
+            } while (offset < fi.Length);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            if (offset > 0)
+            {
+                try { await DeleteFileAsync(remotePath, CancellationToken.None); } catch { }
+            }
+            throw;
+        }
     }
 
     public async Task<bool> DeleteFileAsync(string remotePath, CancellationToken ct = default) =>
@@ -510,6 +529,220 @@ public sealed class DeviceHelperClient : IAsyncDisposable
 
     public async Task<bool> MakeDirAsync(string remotePath, CancellationToken ct = default) =>
         (await CallAsync("files_mkdir", new JsonObject { ["path"] = remotePath }, timeout: TimeSpan.FromSeconds(10), ct: ct)).Ok;
+
+    /// <summary>Renames or moves a file or folder on the device via <c>adb shell mv</c>.</summary>
+    public async Task<(bool Ok, string? Error)> RenameOrMoveAsync(string sourcePath, string destinationPath, CancellationToken ct = default)
+    {
+        if (_adb == null) return (false, Text.T("ADB connection unavailable."));
+        var src = DeviceFileOps.NormalizeRemotePath(sourcePath);
+        var dst = DeviceFileOps.NormalizeRemotePath(destinationPath);
+        if (string.Equals(src, dst, StringComparison.Ordinal)) return (true, null);
+
+        var parentSrc = DeviceFileOps.ParentRemotePath(src);
+        var parentDst = DeviceFileOps.ParentRemotePath(dst);
+        var sameDirCaseOnly = string.Equals(parentSrc, parentDst, StringComparison.Ordinal)
+                              && string.Equals(src, dst, StringComparison.OrdinalIgnoreCase);
+
+        if (!sameDirCaseOnly && DeviceFileOps.IsSameOrDescendantPath(src, dst))
+            return (false, Text.T("Cannot move a folder into itself."));
+
+        ct.ThrowIfCancellationRequested();
+        string cmd;
+        if (sameDirCaseOnly)
+        {
+            // Android's /sdcard FUSE is case-insensitive, so case-only renames go through a sibling temp name.
+            var tmp = DeviceFileOps.JoinRemotePath(parentSrc, $".paneless_ren_{Guid.NewGuid():N}");
+            cmd = $"mv -- {DeviceFileOps.ShellQuote(src)} {DeviceFileOps.ShellQuote(tmp)} && mv -- {DeviceFileOps.ShellQuote(tmp)} {DeviceFileOps.ShellQuote(dst)}";
+        }
+        else
+        {
+            var qSrc = DeviceFileOps.ShellQuote(src);
+            var qDst = DeviceFileOps.ShellQuote(dst);
+            cmd = $"if [ -e {qDst} ]; then echo __EXISTS__; exit 2; fi; mv -- {qSrc} {qDst}";
+        }
+
+        var r = await _adb.ShellAsync(Serial, cmd, TimeSpan.FromSeconds(30));
+        if (r.Ok) return (true, null);
+        if (r.Output.Contains("__EXISTS__", StringComparison.Ordinal))
+            return (false, Text.T("An item with that name already exists."));
+        return (false, r.LastLine.Length > 0 ? r.LastLine : Text.T("Couldn't move or rename the item."));
+    }
+
+    /// <summary>Copies a file or folder on the device via <c>adb shell cp -r</c>.</summary>
+    public async Task<(bool Ok, string? Error)> CopyAsync(string sourcePath, string destinationPath, CancellationToken ct = default)
+    {
+        if (_adb == null) return (false, Text.T("ADB connection unavailable."));
+        var src = DeviceFileOps.NormalizeRemotePath(sourcePath);
+        var dst = DeviceFileOps.NormalizeRemotePath(destinationPath);
+        if (DeviceFileOps.IsSameOrDescendantPath(src, dst))
+            return (false, Text.T("Cannot copy a folder into itself."));
+
+        ct.ThrowIfCancellationRequested();
+        var qSrc = DeviceFileOps.ShellQuote(src);
+        var qDst = DeviceFileOps.ShellQuote(dst);
+        var cmd = $"if [ -e {qDst} ]; then echo __EXISTS__; exit 2; fi; cp -r -- {qSrc} {qDst}";
+        var r = await _adb.ShellAsync(Serial, cmd, TimeSpan.FromSeconds(120));
+        if (r.Ok) return (true, null);
+        if (r.Output.Contains("__EXISTS__", StringComparison.Ordinal))
+            return (false, Text.T("An item with that name already exists."));
+        return (false, r.LastLine.Length > 0 ? r.LastLine : Text.T("Couldn't copy the item."));
+    }
+
+    /// <summary>Queries total/used/free space on the device's storage partition via <c>df -k</c>.</summary>
+    public async Task<DeviceStorageUsage?> GetStorageUsageAsync(string path = "/sdcard", CancellationToken ct = default)
+    {
+        if (_adb == null) return null;
+        ct.ThrowIfCancellationRequested();
+        var r = await _adb.ShellAsync(Serial, $"df -k {DeviceFileOps.ShellQuote(DeviceFileOps.NormalizeRemotePath(path))}", TimeSpan.FromSeconds(5));
+        return r.Ok ? DeviceFileOps.ParseStorageUsage(r.Output) : null;
+    }
+
+    /// <summary>Executes a pre-scanned local-to-device upload plan with cumulative byte, file, and speed progress.</summary>
+    public async Task<(int SucceededFiles, int FailedFiles, int CreatedDirs)> UploadPlanAsync(
+        LocalUploadPlan plan, Action<TransferProgress>? progress = null, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var createdDirs = 0;
+        foreach (var dir in plan.RemoteDirectories)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await MakeDirAsync(dir, ct)) createdDirs++;
+        }
+
+        long completedBytes = 0;
+        var completedFiles = 0;
+        var okFiles = 0;
+        var failFiles = 0;
+        var totalFiles = plan.Files.Count;
+
+        if (totalFiles == 0)
+        {
+            progress?.Invoke(new TransferProgress("", 0, 0, 0, 0, 0, false));
+            return (0, 0, createdDirs);
+        }
+
+        foreach (var file in plan.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            var itemName = Path.GetFileName(file.LocalPath);
+            var speedNow = completedBytes / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+            progress?.Invoke(new TransferProgress(itemName, completedFiles, totalFiles, completedBytes, plan.TotalBytes, speedNow, false));
+
+            var ok = await UploadFileAsync(file.LocalPath, file.RemotePath, (sent, _) =>
+            {
+                var totalSent = completedBytes + sent;
+                var speed = totalSent / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                progress?.Invoke(new TransferProgress(itemName, completedFiles, totalFiles, totalSent, plan.TotalBytes, speed, false));
+            }, ct);
+
+            if (ok) okFiles++; else failFiles++;
+            completedBytes += file.SizeBytes;
+            completedFiles++;
+            var doneSpeed = completedBytes / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+            progress?.Invoke(new TransferProgress(itemName, completedFiles, totalFiles, completedBytes, plan.TotalBytes, doneSpeed, false));
+        }
+
+        return (okFiles, failFiles, createdDirs);
+    }
+
+    /// <summary>Recursively scans selected remote files and folders into a local download plan.</summary>
+    public async Task<RemoteDownloadPlan> BuildDownloadPlanAsync(
+        IEnumerable<DeviceFileEntry> roots, string localDestDir, CancellationToken ct = default)
+    {
+        var localDirs = new List<string>();
+        var files = new List<RemoteDownloadFile>();
+        var visitedRemote = new HashSet<string>(StringComparer.Ordinal);
+        long totalBytes = 0;
+
+        async Task WalkRemoteDirAsync(string remoteDir, string localDir)
+        {
+            ct.ThrowIfCancellationRequested();
+            var norm = DeviceFileOps.NormalizeRemotePath(remoteDir);
+            if (!visitedRemote.Add(norm)) return;
+            localDirs.Add(localDir);
+
+            var children = await ListFilesAsync(norm, "name", includeHidden: true, limit: 2000, ct);
+            if (children == null) return;
+            foreach (var child in children)
+            {
+                ct.ThrowIfCancellationRequested();
+                var childLocal = Path.Combine(localDir, child.Name);
+                if (child.IsDir)
+                {
+                    await WalkRemoteDirAsync(child.Path, childLocal);
+                }
+                else
+                {
+                    files.Add(new RemoteDownloadFile(child.Path, childLocal, child.Name, Math.Max(0, child.Size)));
+                    totalBytes += Math.Max(0, child.Size);
+                }
+            }
+        }
+
+        localDirs.Add(localDestDir);
+        foreach (var root in roots)
+        {
+            ct.ThrowIfCancellationRequested();
+            var targetPath = Path.Combine(localDestDir, root.Name);
+            if (root.IsDir)
+            {
+                await WalkRemoteDirAsync(root.Path, targetPath);
+            }
+            else
+            {
+                files.Add(new RemoteDownloadFile(root.Path, targetPath, root.Name, Math.Max(0, root.Size)));
+                totalBytes += Math.Max(0, root.Size);
+            }
+        }
+
+        return new RemoteDownloadPlan(localDirs, files, totalBytes);
+    }
+
+    /// <summary>Executes a pre-scanned device-to-PC download plan with cumulative byte, file, and speed progress.</summary>
+    public async Task<(int SucceededFiles, int FailedFiles)> DownloadPlanAsync(
+        RemoteDownloadPlan plan, Action<TransferProgress>? progress = null, CancellationToken ct = default)
+    {
+        foreach (var dir in plan.LocalDirectories)
+        {
+            ct.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(dir);
+        }
+
+        var sw = Stopwatch.StartNew();
+        long completedBytes = 0;
+        var completedFiles = 0;
+        var okFiles = 0;
+        var failFiles = 0;
+        var totalFiles = plan.Files.Count;
+
+        if (totalFiles == 0)
+        {
+            progress?.Invoke(new TransferProgress("", 0, 0, 0, 0, 0, false));
+            return (0, 0);
+        }
+
+        foreach (var file in plan.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            var speedNow = completedBytes / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+            progress?.Invoke(new TransferProgress(file.Name, completedFiles, totalFiles, completedBytes, plan.TotalBytes, speedNow, false));
+
+            var ok = await DownloadFileAsync(file.RemotePath, file.LocalPath, (received, _) =>
+            {
+                var totalReceived = completedBytes + received;
+                var speed = totalReceived / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                progress?.Invoke(new TransferProgress(file.Name, completedFiles, totalFiles, totalReceived, plan.TotalBytes, speed, false));
+            }, ct);
+
+            if (ok) okFiles++; else failFiles++;
+            completedBytes += file.SizeBytes;
+            completedFiles++;
+            var doneSpeed = completedBytes / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+            progress?.Invoke(new TransferProgress(file.Name, completedFiles, totalFiles, completedBytes, plan.TotalBytes, doneSpeed, false));
+        }
+
+        return (okFiles, failFiles);
+    }
 
     public async Task<bool> WatchMediaAsync(bool enabled, CancellationToken ct = default) =>
         (await CallAsync("media_watch", new JsonObject { ["enabled"] = enabled }, timeout: TimeSpan.FromSeconds(10), ct: ct)).Ok;

@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="using:Paneless.App.Localization"
+        x:Class="Paneless.App.Views.LaunchStatusWindow"
+        Title="Paneless" Icon="/Assets/Paneless.ico"
+        Width="320" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True"
+        Background="Transparent" TransparencyLevelHint="Transparent">
+  <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+          CornerRadius="10" Padding="12,10">
+    <StackPanel Spacing="9">
+      <Grid ColumnDefinitions="Auto,10,*,Auto">
+        <Image x:Name="AppIcon" Width="32" Height="32" RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+          <TextBlock x:Name="AppNameText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="StageText" Classes="small" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <Button Grid.Column="3" Classes="flat" Padding="6,2" Content="✕" VerticalAlignment="Top"
+                Click="OnDismissClick" ToolTip.Tip="{l:T 'Dismiss'}" />
+      </Grid>
+      <ProgressBar Height="3" MinHeight="3" IsIndeterminate="True" />
+    </StackPanel>
+  </Border>
+</Window>

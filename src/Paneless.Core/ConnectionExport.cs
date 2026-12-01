@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
@@ -35,7 +36,27 @@ public static class ConnectionExporters
 {
     static readonly Guid NamespaceId = new("8a6b9e3f-7c21-4d58-9e14-3b5f8c7a2d10");
 
-    public static IReadOnlyList<IConnectionExporter> All { get; } = [new RdmConnectionExporter()];
+    public static IReadOnlyList<IConnectionExporter> All { get; } =
+    [
+        new RdmConnectionExporter(),
+        new BrowserBookmarksExporter(),
+    ];
+
+    public static string BuildBrowserUrl(string? baseUrl, ExportEntryKind kind, string targetId)
+    {
+        var origin = !string.IsNullOrWhiteSpace(baseUrl)
+                     && (baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                         || baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            ? baseUrl.Trim().TrimEnd('/')
+            : "http://127.0.0.1:47831";
+        var segment = kind switch
+        {
+            ExportEntryKind.RemoteApp => "app",
+            ExportEntryKind.Screen => "screen",
+            _ => "mirror",
+        };
+        return $"{origin}/{segment}/{Uri.EscapeDataString(targetId)}";
+    }
 
     public static IConnectionExporter? Find(string id) =>
         All.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -167,5 +188,72 @@ public sealed class RdmConnectionExporter : IConnectionExporter
         using (var sw = new StreamWriter(ms, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
             doc.Save(sw);
         return Encoding.UTF8.GetString(ms.ToArray());
+    }
+}
+
+/// <summary>Standard Netscape HTML bookmark file importable into Chrome, Edge, Brave, Vivaldi, and Firefox.</summary>
+public sealed class BrowserBookmarksExporter : IConnectionExporter
+{
+    public string Id => "browser-bookmarks";
+    public string Name => Text.T("Browser bookmarks (Chrome, Edge, Firefox, …)");
+    public string FileExtension => "html";
+    public string FileTypeName => Text.T("Browser bookmarks");
+    public bool SupportsEmbedded => false;
+    public bool SupportsIcons => true;
+
+    public string Export(IReadOnlyList<ExportEntry> entries, string exePath, ExportDisplayMode mode, string? rootFolder = null)
+    {
+        var origin = !string.IsNullOrWhiteSpace(exePath)
+                     && (exePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                         || exePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            ? exePath.Trim().TrimEnd('/')
+            : "http://127.0.0.1:47831";
+
+        var sb = new StringBuilder();
+        sb.Append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n");
+        sb.Append("<!-- This is an automatically generated file.\n");
+        sb.Append("     It will be read and overwritten.\n");
+        sb.Append("     DO NOT EDIT! -->\n");
+        sb.Append("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n");
+        sb.Append("<TITLE>Bookmarks</TITLE>\n");
+        sb.Append("<H1>Bookmarks</H1>\n");
+        sb.Append("<DL><p>\n");
+
+        var root = (rootFolder ?? "").Trim().Trim('\\', '/');
+        var indent = "    ";
+        if (root.Length > 0)
+        {
+            sb.Append($"    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">{WebUtility.HtmlEncode(root)}</H3>\n");
+            sb.Append("    <DL><p>\n");
+            indent = "        ";
+        }
+
+        sb.Append($"{indent}<DT><A HREF=\"{WebUtility.HtmlEncode(origin + "/")}\">Paneless</A>\n");
+
+        foreach (var group in entries.GroupBy(e => (e.Folder ?? "").Trim().Trim('\\', '/')))
+        {
+            var itemIndent = indent;
+            if (group.Key.Length > 0)
+            {
+                sb.Append($"{indent}<DT><H3>{WebUtility.HtmlEncode(group.Key)}</H3>\n");
+                sb.Append($"{indent}<DL><p>\n");
+                itemIndent = indent + "    ";
+            }
+            foreach (var entry in group)
+            {
+                var url = ConnectionExporters.BuildBrowserUrl(origin, entry.Kind, entry.TargetId);
+                var iconAttr = entry.IconPng is { Length: > 0 } png
+                    ? $" ICON=\"data:image/png;base64,{Convert.ToBase64String(png)}\""
+                    : "";
+                sb.Append($"{itemIndent}<DT><A HREF=\"{WebUtility.HtmlEncode(url)}\"{iconAttr}>{WebUtility.HtmlEncode(entry.Name)}</A>\n");
+            }
+            if (group.Key.Length > 0)
+                sb.Append($"{indent}</DL><p>\n");
+        }
+
+        if (root.Length > 0)
+            sb.Append("    </DL><p>\n");
+        sb.Append("</DL><p>\n");
+        return sb.ToString();
     }
 }

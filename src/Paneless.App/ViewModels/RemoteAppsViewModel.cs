@@ -20,6 +20,18 @@ public sealed record ScaleChoice(int Value, string Label)
     public override string ToString() => Label;
 }
 
+/// <summary>Where a remote app's audio plays: on the device (--no-audio) or forwarded to this PC.</summary>
+public sealed record AudioChoice(bool PlayOnPc, string Label)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>How a remote app opens by default: a native desktop window or a local browser tab.</summary>
+public sealed record OpenModeChoice(bool OpenInBrowser, string Label)
+{
+    public override string ToString() => Label;
+}
+
 /// <summary>One remote app in the list; its settings are edited here and saved right away.</summary>
 public sealed partial class RemoteAppItem : ObservableObject
 {
@@ -35,6 +47,8 @@ public sealed partial class RemoteAppItem : ObservableObject
         Shape = RemoteAppsViewModel.Shapes.FirstOrDefault(s => s.Value == app.Shape) ?? RemoteAppsViewModel.Shapes[0];
         Scale = RemoteAppsViewModel.Scales.FirstOrDefault(s => s.Value == app.ScalePercent)
                 ?? RemoteAppsViewModel.Scales.First(s => s.Value == 100);
+        Audio = RemoteAppsViewModel.AudioOutputs.First(a => a.PlayOnPc == app.Audio);
+        OpenMode = RemoteAppsViewModel.OpenModes.First(m => m.OpenInBrowser == app.OpenInBrowser);
         CustomWidth = app.CustomWidth;
         CustomHeight = app.CustomHeight;
         ShowToolbar = app.ShowToolbar;
@@ -51,6 +65,8 @@ public sealed partial class RemoteAppItem : ObservableObject
     [ObservableProperty] public partial string Name { get; set; }
     [ObservableProperty] public partial ShapeChoice Shape { get; set; }
     [ObservableProperty] public partial ScaleChoice Scale { get; set; }
+    [ObservableProperty] public partial AudioChoice Audio { get; set; }
+    [ObservableProperty] public partial OpenModeChoice OpenMode { get; set; }
     [ObservableProperty] public partial decimal? CustomWidth { get; set; }
     [ObservableProperty] public partial decimal? CustomHeight { get; set; }
     [ObservableProperty] public partial bool ShowToolbar { get; set; }
@@ -60,6 +76,15 @@ public sealed partial class RemoteAppItem : ObservableObject
     [ObservableProperty] public partial string DeviceText { get; set; } = "";
     [ObservableProperty] public partial IBrush DeviceBrush { get; set; } = Theme.Dim;
     [ObservableProperty] public partial bool IsOpen { get; set; }
+    [ObservableProperty] public partial bool IsOpening { get; set; }
+    [ObservableProperty] public partial string OpeningStage { get; set; } = "";
+
+    public string OpenButtonText => IsOpening ? Loc.T("Opening…") : Loc.T("Open");
+    partial void OnIsOpeningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(OpenButtonText));
+        _page.NotifyOpeningChanged();
+    }
 
     public bool IsCustom => Shape.Value == "custom";
     public bool HasShortcut => App.Shortcuts.Count > 0;
@@ -88,6 +113,21 @@ public sealed partial class RemoteAppItem : ObservableObject
         App.ScalePercent = value.Value;
         _page.Save();
         _page.NotifyLiveGeometryChanged(App, applyConfiguredShape: false, immediate: false);
+    }
+
+    partial void OnAudioChanged(AudioChoice value)
+    {
+        if (_loading || value == null || App.Audio == value.PlayOnPc) return;
+        App.Audio = value.PlayOnPc;
+        _page.Save();
+        _page.NotifyLiveGeometryChanged(App, applyConfiguredShape: false, immediate: true);
+    }
+
+    partial void OnOpenModeChanged(OpenModeChoice value)
+    {
+        if (_loading || value == null || App.OpenInBrowser == value.OpenInBrowser) return;
+        App.OpenInBrowser = value.OpenInBrowser;
+        _page.Save();
     }
 
     partial void OnCustomWidthChanged(decimal? value) { if (!_loading && value is { } v && (int)v != App.CustomWidth) { App.CustomWidth = (int)v; ForgetPlace(); _page.NotifyLiveGeometryChanged(App, applyConfiguredShape: true, immediate: false); } }
@@ -134,7 +174,6 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     readonly Dictionary<(string DeviceId, string Package), Bitmap> _iconCache = new();
     List<AddableApp> _addAll = [];
     int _loadGeneration;
-    bool _opening;
 
     public static readonly IReadOnlyList<ShapeChoice> Shapes =
     [
@@ -155,6 +194,20 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     ];
     public IReadOnlyList<ScaleChoice> ScaleChoices => Scales;
 
+    public static readonly IReadOnlyList<AudioChoice> AudioOutputs =
+    [
+        new(false, Loc.T("Play on device")),
+        new(true, Loc.T("Play on this PC")),
+    ];
+    public IReadOnlyList<AudioChoice> AudioChoices => AudioOutputs;
+
+    public static readonly IReadOnlyList<OpenModeChoice> OpenModes =
+    [
+        new(false, Loc.T("Native window")),
+        new(true, Loc.T("Browser tab")),
+    ];
+    public IReadOnlyList<OpenModeChoice> OpenModeChoices => OpenModes;
+
     public RemoteAppsViewModel(AppServices services, MainViewModel main)
     {
         _s = services;
@@ -174,10 +227,14 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
 
     /// <summary>Set by the window.</summary>
     public Func<string, string, Task<bool>>? ConfirmAsync { get; set; }
-    /// <summary>Set by the window: exports one or more remote apps for external connection managers.</summary>
+    /// <summary>Set by the window: exports one or more remote apps for external remote tools or browser bookmarks.</summary>
     public Func<IReadOnlyList<RemoteApp>, Task<string?>>? ExportConnectionsAsync { get; set; }
+    /// <summary>Set by the window: opens a remote app inside a local web browser tab.</summary>
+    public Func<RemoteApp, Task<string?>>? OpenAppInBrowserAsync { get; set; }
     /// <summary>Set by the window: reopens an already-open remote app window cleanly in place when its shape or UI scale changes.</summary>
     public Func<RemoteApp, bool, Task>? ReopenLiveWindowAsync { get; set; }
+    /// <summary>Set by the window: waits until a launched remote app's window is actually visible (or exits).</summary>
+    public Func<string, Task>? WaitUntilWindowVisibleAsync { get; set; }
 
     CancellationTokenSource? _shapeDebounce;
     bool _pendingApplyConfiguredShape;
@@ -220,7 +277,7 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         : Loc.T("In the application menu");
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(RemoveCommand), nameof(ShortcutCommand), nameof(ForgetPlaceCommand), nameof(ReloadIconCommand), nameof(ExportSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(OpenInBrowserCommand), nameof(RemoveCommand), nameof(ShortcutCommand), nameof(ForgetPlaceCommand), nameof(ReloadIconCommand), nameof(ExportSelectedCommand))]
     public partial RemoteAppItem? Selected { get; set; }
     public bool HasSelected => Selected != null;
     public string SelectedShortcutLabel => Selected?.ShortcutButton ?? Loc.T("Create shortcut");
@@ -241,6 +298,8 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
 
     public void Save() => _s.RemoteApps.Save();
 
+    internal void NotifyOpeningChanged() => OpenCommand.NotifyCanExecuteChanged();
+
     /// <summary>Device and open/closed state of every app (devices come and go, windows open and close).</summary>
     public void UpdateStates()
     {
@@ -248,40 +307,93 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         {
             var row = _main.RowFor(item.App);
             item.IsOpen = _s.Mirrors?.RemoteAppSession(item.App.Id) != null;
-            var (state, brush) = row == null ? (Loc.T("Not on the network"), Theme.Dim) : Theme.Look(row.State);
-            item.DeviceText = $"{_main.DeviceNameFor(item.App)} · {(item.IsOpen ? Loc.T("Open") : state)}";
-            item.DeviceBrush = item.IsOpen ? Theme.Accent : brush;
+            if (item.IsOpening)
+            {
+                var stage = string.IsNullOrEmpty(item.OpeningStage) ? Loc.T("Opening…") : item.OpeningStage;
+                item.DeviceText = $"{_main.DeviceNameFor(item.App)} · {stage}";
+                item.DeviceBrush = Theme.Accent;
+            }
+            else
+            {
+                var (state, brush) = row == null ? (Loc.T("Not on the network"), Theme.Dim) : Theme.Look(row.State);
+                item.DeviceText = $"{_main.DeviceNameFor(item.App)} · {(item.IsOpen ? Loc.T("Open") : state)}";
+                item.DeviceBrush = item.IsOpen ? Theme.Accent : brush;
+            }
             item.Changed();   // a window that just closed has a place to remember now
         }
         OnPropertyChanged(nameof(SelectedShortcutLabel));
         OnPropertyChanged(nameof(SelectedHasPlace));
     }
 
-    bool CanAct() => Selected != null && !_opening;
+    bool CanAct() => Selected != null;
+    bool CanOpenSelected() => Selected is { IsOpening: false };
+
+    [RelayCommand(CanExecute = nameof(CanOpenSelected))]
+    Task Open() => Selected is { } item ? OpenItemInternalAsync(item) : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanAct))]
-    async Task Open()
+    async Task OpenInBrowser()
     {
-        if (_opening || Selected is not { } item) return;
-        _opening = true;
-        OpenCommand.NotifyCanExecuteChanged();
-        try
-        {
-            Say(Loc.F("Opening {0}…", item.App.Name));
-            var why = await _main.OpenRemoteAppAsync(item.App);
-            if (why != null) Say(Loc.F("Can't open {0}: {1}", item.App.Name, why), StatusKind.Warn);
-            else Say(_s.Demo ? Loc.F("Demo mode: would open {0}.", item.App.Name) : Loc.F("{0} is open in its own window.", item.App.Name), StatusKind.Ok);
-            UpdateStates();
-        }
-        finally
-        {
-            _opening = false;
-            OpenCommand.NotifyCanExecuteChanged();
-        }
+        if (Selected is not { } item || OpenAppInBrowserAsync == null) return;
+        var err = await OpenAppInBrowserAsync(item.App);
+        if (err != null) Say(err, StatusKind.Error);
+        else Say(Loc.F("Opening {0} in your browser…", item.App.Name), StatusKind.Ok);
     }
 
     /// <summary>Opens a remote app from the list by double-click.</summary>
-    public Task OpenItemAsync(RemoteAppItem item) { Selected = item; return Open(); }
+    public Task OpenItemAsync(RemoteAppItem item) { Selected = item; return OpenItemInternalAsync(item); }
+
+    async Task OpenItemInternalAsync(RemoteAppItem item)
+    {
+        if (item.App.OpenInBrowser && OpenAppInBrowserAsync != null)
+        {
+            var bErr = await OpenAppInBrowserAsync(item.App);
+            if (bErr != null) Say(bErr, StatusKind.Error);
+            else Say(Loc.F("Opening {0} in your browser…", item.App.Name), StatusKind.Ok);
+            return;
+        }
+        if (item.IsOpening) return;
+        if (_s.Mirrors?.RemoteAppSession(item.App.Id) != null)
+        {
+            await _main.OpenRemoteAppAsync(item.App);
+            UpdateStates();
+            return;
+        }
+
+        item.IsOpening = true;
+        item.OpeningStage = Loc.T("Opening…");
+        UpdateStates();
+        try
+        {
+            Say(Loc.F("Opening {0}…", item.App.Name));
+            var why = await _main.OpenRemoteAppAsync(item.App, onStage: stage => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!item.IsOpening) return;
+                item.OpeningStage = stage;
+                UpdateStates();
+            }));
+            if (why != null)
+            {
+                Say(Loc.F("Can't open {0}: {1}", item.App.Name, why), StatusKind.Warn);
+                return;
+            }
+            if (_s.Demo)
+            {
+                Say(Loc.F("Demo mode: would open {0}.", item.App.Name), StatusKind.Ok);
+                return;
+            }
+            item.OpeningStage = Loc.T("Opening window…");
+            UpdateStates();
+            if (WaitUntilWindowVisibleAsync != null) await WaitUntilWindowVisibleAsync(item.App.Id);
+            Say(Loc.F("{0} is open in its own window.", item.App.Name), StatusKind.Ok);
+        }
+        finally
+        {
+            item.IsOpening = false;
+            item.OpeningStage = "";
+            UpdateStates();
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanAct))]
     async Task ExportSelected()

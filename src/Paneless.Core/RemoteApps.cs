@@ -24,6 +24,10 @@ public sealed class RemoteApp
     public bool OnTop { get; set; }
     /// <summary>Keep the device's own screen off while the app is open.</summary>
     public bool ScreenOff { get; set; } = true;
+    /// <summary>Play audio on this PC (true) or keep it on the device (false, --no-audio).</summary>
+    public bool Audio { get; set; }
+    /// <summary>Open by default as a tab in the PC's web browser (true) instead of a native desktop window (false).</summary>
+    public bool OpenInBrowser { get; set; }
     /// <summary>Where the window was last (screen pixels, inside its frame); null until it was open once.</summary>
     public WindowPlace? Window { get; set; }
     /// <summary>Shortcut files Paneless made for it (to update or delete them later).</summary>
@@ -38,14 +42,14 @@ public sealed class RemoteApp
     };
 
     /// <summary>Scales <paramref name="targetW"/>×<paramref name="targetH"/> down proportionally if needed so it fits
-    /// inside <paramref name="maxW"/>×<paramref name="maxH"/>, keeping both sides 8-pixel aligned (encoder-friendly)
+    /// inside <paramref name="maxW"/>×<paramref name="maxH"/>, keeping both sides 16-pixel aligned (video-encoder-friendly)
     /// and at least 320 px.</summary>
     public static (int W, int H) FitToArea(int targetW, int targetH, int maxW, int maxH)
     {
         int limW = Math.Max(320, maxW), limH = Math.Max(320, maxH);
         double fit = Math.Min(1.0, Math.Min((double)limW / targetW, (double)limH / targetH));
-        int w = Math.Max(320, ((int)Math.Round(targetW * fit)) & ~7);
-        int h = Math.Max(320, ((int)Math.Round(targetH * fit)) & ~7);
+        int w = Math.Max(320, ((int)Math.Round(targetW * fit)) & ~15);
+        int h = Math.Max(320, ((int)Math.Round(targetH * fit)) & ~15);
         return (w, h);
     }
 
@@ -77,19 +81,26 @@ public sealed class RemoteApp
     }
 
     /// <summary>The scrcpy options for this app's window (after "-s serial").</summary>
-    public List<string> ScrcpyArgs(string title, MirrorOptions quality, bool embedded = false)
+    public List<string> ScrcpyArgs(string title, MirrorOptions quality, bool embedded = false, (int MaxW, int MaxH)? maxClientArea = null)
     {
-        var (rawW, rawH) = !embedded && Window is { W: > 100, H: > 100 } place
+        var hasSaved = !embedded && Window is { W: > 100, H: > 100 };
+        var (rawW, rawH) = hasSaved && Window is { } place
             ? (Math.Clamp(place.W, 320, 3840), Math.Clamp(place.H, 320, 3840))
             : DisplaySize();
-        int w = Math.Max(320, rawW & ~7);
-        int h = Math.Max(320, rawH & ~7);
+        if (!embedded && maxClientArea is { MaxW: >= 320, MaxH: >= 320 } lim
+            && (!hasSaved || rawW > lim.MaxW || rawH > lim.MaxH))
+        {
+            (rawW, rawH) = FitToArea(rawW, rawH, lim.MaxW, lim.MaxH);
+        }
+        int w = Math.Max(320, rawW & ~15);
+        int h = Math.Max(320, rawH & ~15);
         var dpi = DisplayDpi(w, h);
         // Standalone windows use --flex-display so dragging the window border adapts the virtual display.
         // Embedded tabs (e.g. RDM) are much wider than a phone, so omit --flex-display and let --render-fit=letterbox
         // preserve the configured phone/tablet/custom shape crisply centered inside the tab.
         var args = new List<string> { "--window-title", title, $"--new-display={w}x{h}/{dpi}", "--render-fit=letterbox",
-            "--start-app=" + Package, "--no-audio", "--no-vd-system-decorations" };
+            "--start-app=" + Package, "--no-vd-system-decorations" };
+        if (!Audio) args.Add("--no-audio");
         if (embedded) args.Add("--window-borderless");
         else args.Add("--flex-display");
         if (PcKeyboardOnly) args.Add("--display-ime-policy=hide");

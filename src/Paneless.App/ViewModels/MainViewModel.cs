@@ -50,6 +50,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Opens (or brings forward) the group manager, showing this group.</summary>
     public Action<DeviceGroup?>? ShowGroups { get; set; }
+    /// <summary>Opens (or brings forward) the quick setup guide.</summary>
+    public Action? ShowOnboarding { get; set; }
+    /// <summary>Called before closing a hung/black network session for reconnect so its window position can be saved.</summary>
+    public Action<MirrorSession>? BeforeNetworkReconnectStop { get; set; }
     /// <summary>Raised when the selected devices change.</summary>
     public event Action? SelectionChanged;
 
@@ -79,6 +83,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand]
     void Go(string page) => Page = page;
+
+    [RelayCommand]
+    void OpenOnboarding() => ShowOnboarding?.Invoke();
 
     /// <summary>Runs scripts, recipes, restarts and commands on devices (Recipes, Scheduled tasks, Claude).</summary>
     public DeviceActions Actions => _actions ??= new DeviceActions(_s, () => _rows);
@@ -110,6 +117,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] public partial IBrush StatusBrush { get; set; } = Theme.Dim;
     [ObservableProperty] public partial bool IsEmpty { get; set; } = true;
     [ObservableProperty] public partial string EmptyText { get; set; } = Loc.T("Looking for devices…");
+    public bool ShowEmptySetupGuide => IsEmpty && !HasSearch && Ready;
     [ObservableProperty] public partial string ManualAddress { get; set; } = "";
     [ObservableProperty] public partial string MirrorLabel { get; set; } = Loc.T("Mirror");
     [ObservableProperty] public partial string Summary { get; set; } = Loc.T("Plug in a device via USB or turn on Wireless debugging");
@@ -126,7 +134,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>True while the list is being rebuilt: selection changes then come from the rebuild, not the user.</summary>
     public bool Syncing { get; private set; }
 
-    partial void OnSearchChanged(string value) { OnPropertyChanged(nameof(HasSearch)); Rebuild(); }
+    partial void OnSearchChanged(string value) { OnPropertyChanged(nameof(HasSearch)); OnPropertyChanged(nameof(ShowEmptySetupGuide)); Rebuild(); }
 
     [RelayCommand]
     void ClearSearch() => Search = "";
@@ -192,6 +200,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (!Ready)
         {
+            OnPropertyChanged(nameof(ShowEmptySetupGuide));
             EmptyText = Loc.F("scrcpy wasn't found on this computer.\n\n{0}\n\nThen restart Paneless.", ToolLocator.InstallHint);
             SetStatus(Loc.T("scrcpy and adb are needed to mirror devices."), StatusKind.Error);
             return;
@@ -200,8 +209,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             SetStatus(Loc.T("Starting…"));
             await _s.Adb!.StartServerAsync();
-            var discovery = await _s.Adb.IsDiscoveryAvailableAsync();
+            var discoveryTask = _s.Adb.IsDiscoveryAvailableAsync();
             await RefreshListAsync();
+            var discovery = await discoveryTask;
             SetStatus(discovery
                 ? Loc.T("Watching the network. The list updates every few seconds.")
                 : Loc.T("Automatic discovery isn't available here; use Add device › Connect by address."),
@@ -250,6 +260,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _rows = _s.Demo ? AppServices.DemoRows() : await _s.Directory!.GetRowsAsync(_s.Mirrors!.ActiveSerials);
             Rebuild();
+            if (!_s.Demo) CheckStaleNetworkSessions();
             Automate();
             UpdateBatteries(forceBattery);
             if (!_s.Demo && _s.Helpers != null)
@@ -333,6 +344,7 @@ public sealed partial class MainViewModel : ObservableObject
         finally { Syncing = false; }
 
         IsEmpty = Items.Count == 0;
+        OnPropertyChanged(nameof(ShowEmptySetupGuide));
         if (IsEmpty)
             EmptyText = searching ? Loc.F("No devices match \"{0}\".", q)
                 : Loc.T("No devices found yet.\n\nPlug a device in via USB (with USB debugging on), or turn on\nSettings › System › Developer options › Wireless debugging.\n\nFirst time over Wi-Fi? Click Add device › Pair with a code.");
@@ -402,6 +414,50 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     // ---------------------------------------------------------------- when devices connect
+
+    readonly Dictionary<MirrorSession, int> _staleNetworkStrikes = new();
+
+    void CheckStaleNetworkSessions()
+    {
+        if (_s.Mirrors == null) return;
+        var active = _s.Mirrors.Sessions;
+        foreach (var dead in _staleNetworkStrikes.Keys.Where(s => !active.Contains(s)).ToList())
+            _staleNetworkStrikes.Remove(dead);
+
+        var healthy = _rows
+            .Where(r => r.Serial != null && r.State is DeviceState.Connected or DeviceState.Mirroring)
+            .Select(r => r.Serial!)
+            .ToHashSet();
+
+        foreach (var s in active)
+        {
+            if (s.StoppedByUs || s.Kind is not (SessionKind.Mirror or SessionKind.Screen or SessionKind.App)) continue;
+            if (!DeviceDirectory.IsNetworkSerial(s.Serial)) continue;
+            if (DateTime.UtcNow - s.Started < TimeSpan.FromSeconds(8)) continue;
+
+            if (healthy.Contains(s.Serial))
+            {
+                _staleNetworkStrikes.Remove(s);
+                continue;
+            }
+
+            var strikes = _staleNetworkStrikes.GetValueOrDefault(s) + 1;
+            if (strikes < 2)
+            {
+                _staleNetworkStrikes[s] = strikes;
+                continue;
+            }
+
+            _staleNetworkStrikes.Remove(s);
+            BeforeNetworkReconnectStop?.Invoke(s);
+            MirrorManager.StopForReconnect(s);
+            var serial = s.Serial;
+            _ = Task.Run(async () =>
+            {
+                try { if (_s.Adb != null) await _s.Adb.DisconnectAsync(serial); } catch { }
+            });
+        }
+    }
 
     static readonly TimeSpan BackgroundIdleDisconnectDelay = TimeSpan.FromMinutes(5);
     readonly HashSet<string> _handledSerials = new();             // connections whose on-connect actions already ran
@@ -709,7 +765,7 @@ public sealed partial class MainViewModel : ObservableObject
             await _s.Adb.ShellAsync(serial, "input keyevent KEYCODE_WAKEUP", TimeSpan.FromSeconds(5));
             await Task.Delay(350);
         }
-        var session = _s.Mirrors!.Start(serial, r.Name, opts);
+        var session = _s.Mirrors!.Start(serial, r.Name, opts, deviceId: r.GroupId);
         MirrorStarted?.Invoke(session, r);
         if (note != null) SetStatus(Loc.F("Mirroring {0}, but: {1}", r.Name, note), StatusKind.Warn);
         else SetStatus(Loc.F("Mirroring {0}. Close its window to stop.", r.Name), StatusKind.Ok);
@@ -946,36 +1002,96 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Starts a scrcpy window of another kind (app, second screen, camera) for one device.</summary>
     async Task<MirrorSession?> StartWindowAsync(DeviceRow? r, string what, Func<string, MirrorSession> start, Func<string, Task>? prepare = null,
-        bool unlock = false, bool toolbar = true, bool? screenOff = null)
+        bool unlock = false, bool toolbar = true, bool? screenOff = null, bool setGlobalBusy = true, Action<string>? onStage = null)
     {
         if (r is not { CanMirror: true }) { SetStatus(Loc.T("Select one available device first."), StatusKind.Warn); return null; }
         if (_s.Demo) { SetStatus(Loc.F("Demo mode: would open {0} of {1}.", what, r.Name), StatusKind.Ok); return null; }
         MirrorSession? session = null;
-        IsBusy = true;
+        if (setGlobalBusy) IsBusy = true;
         var connected = false;
         try
         {
-            if (r.State == DeviceState.Available) SetStatus(Loc.F("Connecting to {0}…", r.Name));
+            if (r.State == DeviceState.Available)
+            {
+                var msg = Loc.F("Connecting to {0}…", r.Name);
+                SetStatus(msg);
+                onStage?.Invoke(msg);
+            }
             var serial = await _s.Directory!.ConnectAsync(r);
             if (serial == null) { SetStatus(Loc.F("Couldn't connect to {0}.", r.Name), StatusKind.Error); return null; }
             connected = r.State == DeviceState.Available;
             string? note = null;
             if (unlock && _s.Unlock!.IsReady(r.Sn))
             {
-                SetStatus(Loc.F("Unlocking {0}…", r.Name));
+                var msg = Loc.F("Unlocking {0}…", r.Name);
+                SetStatus(msg);
+                onStage?.Invoke(msg);
                 var res = await _s.Unlock.UnlockAsync(serial, r.Sn!, r.Name, wakeIfUnlocked: !(screenOff ?? Options(r).ScreenOff));
                 if (!res.Ok) note = res.Message;
             }
             if (prepare != null) await prepare(serial);
+            onStage?.Invoke(Loc.T("Opening window…"));
             session = start(serial);
             // Second screens and app windows get a toolbar of their own (remote apps only if they want one).
             if (toolbar && session.Kind is SessionKind.Screen or SessionKind.App) MirrorStarted?.Invoke(session, r);
             if (note != null) SetStatus(Loc.F("Opening {0} of {1}, but: {2}", what, r.Name, note), StatusKind.Warn);
             else SetStatus(Loc.F("Opening {0} of {1}…", what, r.Name), StatusKind.Ok);
         }
-        finally { IsBusy = false; }
+        finally { if (setGlobalBusy) IsBusy = false; }
         if (connected) await RefreshListAsync();
         return session;
+    }
+
+    /// <summary>Opens a mirror or second screen in a local browser tab (set by MainWindow).</summary>
+    public Func<ExportEntryKind, string, Task<string?>>? OpenInBrowserAsync { get; set; }
+
+    [RelayCommand]
+    Task MirrorInBrowser() => OpenDeviceInBrowserAsync(ExportEntryKind.Mirror);
+
+    [RelayCommand]
+    Task SecondScreenInBrowser() => OpenDeviceInBrowserAsync(ExportEntryKind.Screen);
+
+    async Task OpenDeviceInBrowserAsync(ExportEntryKind kind)
+    {
+        if (One is not { CanMirror: true } r) { SetStatus(Loc.T("Select one available device first."), StatusKind.Warn); return; }
+        if (OpenInBrowserAsync == null) return;
+        var err = await OpenInBrowserAsync(kind, r.GroupId);
+        if (err != null) SetStatus(err, StatusKind.Error);
+        else SetStatus(Loc.F("Opening {0} in browser…", r.Name), StatusKind.Ok);
+    }
+
+    /// <summary>Connects and (if configured) unlocks a device on behalf of a local browser tab session.</summary>
+    public async Task<(string? Serial, DeviceRow? Row, string? Error)> ConnectForBrowserAsync(
+        string deviceId, bool unlock, bool wakeIfUnlocked, CancellationToken ct)
+    {
+        DeviceRow? r = _rows.FirstOrDefault(x => x.GroupId == deviceId || x.Serial == deviceId);
+        if (r is not { CanMirror: true })
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+            {
+                if (!_refreshing && Ready && !_s.Demo) await RefreshListAsync();
+                r = _rows.FirstOrDefault(x => x.GroupId == deviceId || x.Serial == deviceId);
+                if (r is { CanMirror: true }) break;
+                await Task.Delay(400, ct);
+            }
+        }
+        if (r == null) return (null, null, Loc.F("{0} isn't on the network.", _s.KnownFor(deviceId)?.Name ?? deviceId));
+        if (!r.CanMirror) return (null, r, Loc.F("{0} can't be reached right now ({1}).", r.Name, Theme.Look(r.State).Text));
+
+        var serial = await _s.Directory!.ConnectAsync(r);
+        if (serial == null) return (null, r, Loc.F("Couldn't connect to {0}.", r.Name));
+
+        if (unlock && _s.Unlock!.IsReady(r.Sn))
+        {
+            await _s.Unlock.UnlockAsync(serial, r.Sn!, r.Name, wakeIfUnlocked: wakeIfUnlocked);
+        }
+        else if (wakeIfUnlocked && await _s.Adb!.IsScreenOnAsync(serial) == false)
+        {
+            await _s.Adb.ShellAsync(serial, "input keyevent KEYCODE_WAKEUP", TimeSpan.FromSeconds(5));
+            await Task.Delay(350, ct);
+        }
+        return (serial, r, null);
     }
 
     [RelayCommand]
@@ -983,7 +1099,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Opens a second screen of a device (also from its mirror's toolbar).</summary>
     public Task OpenSecondScreenAsync(DeviceRow? r) =>
-        StartWindowAsync(r, Loc.T("a second screen"), serial => _s.Mirrors!.StartScreen(serial, r!.Name, Options(r!)), unlock: true);
+        StartWindowAsync(r, Loc.T("a second screen"), serial => _s.Mirrors!.StartScreen(serial, r!.Name, Options(r!), deviceId: r!.GroupId), unlock: true);
 
     [RelayCommand]
     Task CameraBack() => OpenCameraAsync(One, false);
@@ -1008,6 +1124,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Set by the main window: a remote app's window started (give it its icon and taskbar button, remember its place).</summary>
     public Action<MirrorSession, RemoteApp>? RemoteAppStarted { get; set; }
+    /// <summary>Set by the main window: maximum usable desktop client size (W, H) for fitting new remote app windows.</summary>
+    public Func<(int MaxW, int MaxH)?>? RemoteAppClientLimit { get; set; }
 
     /// <summary>Set by the main window: adds an app of a device to Remote apps (from the app manager); returns what happened.</summary>
     public Func<DeviceRow, string, string?, Task<string>>? AddRemoteApp { get; set; }
@@ -1020,7 +1138,7 @@ public sealed partial class MainViewModel : ObservableObject
     readonly HashSet<string> _openingRemoteApps = new();
 
     /// <summary>Opens a remote app in its own window, or brings it to the front if it's open. Null if it opened, else why not.</summary>
-    public async Task<string?> OpenRemoteAppAsync(RemoteApp app)
+    public async Task<string?> OpenRemoteAppAsync(RemoteApp app, bool unlock = true, Action<string>? onStage = null)
     {
         if (_s.Mirrors?.RemoteAppSession(app.Id) is { } open) { BringToFront?.Invoke(open); return null; }
         if (!_openingRemoteApps.Add(app.Id)) return null;
@@ -1032,8 +1150,9 @@ public sealed partial class MainViewModel : ObservableObject
             if (why != null) { SetStatus(Loc.F("Can't open {0}: {1}", app.Name, why), StatusKind.Warn); return why; }
             if (_s.Demo) { SetStatus(Loc.F("Demo mode: would open {0} of {1}.", app.Name, r!.Name), StatusKind.Ok); return null; }
             var title = $"{app.Name} – {r!.Name}";
-            var session = await StartWindowAsync(r, app.Name, serial => _s.Mirrors!.StartRemoteApp(serial, app, title, Options(r)),
-                unlock: true, toolbar: app.ShowToolbar, screenOff: app.ScreenOff);
+            var limit = RemoteAppClientLimit?.Invoke();
+            var session = await StartWindowAsync(r, app.Name, serial => _s.Mirrors!.StartRemoteApp(serial, app, title, Options(r), maxClientArea: limit, deviceId: r.GroupId),
+                unlock: unlock, toolbar: app.ShowToolbar, screenOff: app.ScreenOff, setGlobalBusy: false, onStage: onStage);
             if (session == null) return StatusText;
             RemoteAppStarted?.Invoke(session, app);
             return null;
@@ -1043,12 +1162,85 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>A shortcut asked for a remote app (Paneless may have just started): waits up to 20 s for its device to
     /// show up, then opens it. Null if it opened, else why not.</summary>
-    public async Task<string?> OpenRemoteAppByIdAsync(string id)
+    public async Task<string?> OpenRemoteAppByIdAsync(string id, Action<string>? onStage = null)
     {
         var app = _s.RemoteApps.Get(id);
         if (app == null) return Loc.T("This shortcut's app isn't in Paneless any more. Add it again on the Remote apps page.");
-        for (var i = 0; i < 20 && RowFor(app) is not { CanMirror: true }; i++) await Task.Delay(1000);
-        return await OpenRemoteAppAsync(app);
+
+        if (RowFor(app) is not { CanMirror: true })
+        {
+            onStage?.Invoke(Loc.F("Looking for {0}…", DeviceNameFor(app)));
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            var start = DateTime.UtcNow;
+            var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDevices()
+            {
+                if (RowFor(app) is { CanMirror: true }) signal.TrySetResult();
+            }
+            DevicesChanged += OnDevices;
+            try
+            {
+                OnDevices();
+                while (!signal.Task.IsCompleted && DateTime.UtcNow < deadline)
+                {
+                    if (!_refreshing && Ready && !_s.Demo) _ = RefreshListAsync();
+                    var probeDelay = DateTime.UtcNow - start < TimeSpan.FromSeconds(5) ? 500 : 1000;
+                    await Task.WhenAny(signal.Task, Task.Delay(probeDelay));
+                }
+            }
+            finally { DevicesChanged -= OnDevices; }
+        }
+
+        return await OpenRemoteAppAsync(app, unlock: true, onStage: onStage);
+    }
+
+    /// <summary>Reopens a mirror, second screen or remote app after a network disconnect, keeping its last window bounds.</summary>
+    public async Task<string?> ReconnectSessionAsync(SessionKind kind, string deviceId, string? remoteAppId, (int X, int Y, int W, int H)? windowPlace, Action<string>? onStage = null)
+    {
+        var r = _rows.FirstOrDefault(x => x.GroupId == deviceId && x.CanMirror);
+        if (r == null) return Loc.T("Device is not ready yet.");
+
+        if (kind == SessionKind.App && remoteAppId != null)
+        {
+            var app = _s.RemoteApps.Get(remoteAppId);
+            if (app == null) return Loc.T("App removed.");
+            return await OpenRemoteAppAsync(app, unlock: true, onStage: onStage);
+        }
+
+        if (kind == SessionKind.Screen)
+        {
+            var session = await StartWindowAsync(r, Loc.T("a second screen"),
+                serial => _s.Mirrors!.StartScreen(serial, r.Name, Options(r), deviceId: r.GroupId, windowPlace: windowPlace),
+                unlock: true, setGlobalBusy: false, onStage: onStage);
+            return session != null ? null : StatusText;
+        }
+
+        if (kind == SessionKind.Mirror)
+        {
+            if (_s.Mirrors?.ActiveSerials.Contains(r.Serial ?? "") == true) return null;
+            if (r.State == DeviceState.Available) onStage?.Invoke(Loc.F("Connecting to {0}…", r.Name));
+            var serial = await _s.Directory!.ConnectAsync(r);
+            if (serial == null) return Loc.F("Couldn't connect to {0}.", r.Name);
+            var opts = Options(r);
+            if (_s.Unlock!.IsReady(r.Sn))
+            {
+                onStage?.Invoke(Loc.F("Unlocking {0}…", r.Name));
+                await _s.Unlock.UnlockAsync(serial, r.Sn!, r.Name, wakeIfUnlocked: true);
+            }
+            else if (await _s.Adb!.IsScreenOnAsync(serial) == false)
+            {
+                await _s.Adb.ShellAsync(serial, "input keyevent KEYCODE_WAKEUP", TimeSpan.FromSeconds(5));
+                await Task.Delay(350);
+            }
+            onStage?.Invoke(Loc.T("Opening window…"));
+            var session = _s.Mirrors!.Start(serial, r.Name, opts, deviceId: r.GroupId, windowPlace: windowPlace);
+            MirrorStarted?.Invoke(session, r);
+            SetStatus(Loc.F("Mirroring {0}. Close its window to stop.", r.Name), StatusKind.Ok);
+            await RefreshListAsync();
+            return null;
+        }
+
+        return null;
     }
 
     [RelayCommand]

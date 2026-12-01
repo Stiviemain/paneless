@@ -160,6 +160,9 @@ public static class SettingsBackup
         target.ClipboardSync = source.ClipboardSync;
         target.AutoDownloadMedia = source.AutoDownloadMedia;
         target.AutoCopyOtp = source.AutoCopyOtp;
+        target.OnboardingCompleted = source.OnboardingCompleted;
+        target.BrowserServerKeepReady = source.BrowserServerKeepReady;
+        target.BrowserServerPort = source.BrowserServerPort is >= 1024 and <= 65535 ? source.BrowserServerPort : 47831;
     }
 
     /// <summary>Applies a parsed backup to the live stores (saving each affected store).</summary>

@@ -5,92 +5,499 @@
         x:Class="Paneless.App.Views.FilesWindow"
         x:DataType="vm:FilesViewModel"
         Title="{Binding Title}" Icon="/Assets/Paneless.ico"
-        Width="900" Height="640" MinWidth="720" MinHeight="440"
+        Width="1120" Height="700" MinWidth="860" MinHeight="500"
         WindowStartupLocation="CenterOwner">
 
   <Window.Styles>
-    <Style Selector="ListBox#FileList ListBoxItem">
-      <Setter Property="Padding" Value="10,6" />
-      <Setter Property="MinHeight" Value="0" />
+    <Style Selector="Button.cmd">
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="FontSize" Value="13" />
     </Style>
-    <Style Selector="ListBox#FileList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="DropDownButton.cmd">
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="DropDownButton.cmd.accent">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="#ffffff" />
+    </Style>
+    <Style Selector="DropDownButton.cmd.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="#ffffff" />
+      <Setter Property="Opacity" Value="0.92" />
+    </Style>
+    <Style Selector="Button.tool">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="9,5" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.tool.active">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <Style Selector="Button.crumb">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.crumb:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.place">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="10,7" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.place:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.place.active">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.place.active /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource SelBrush}" />
     </Style>
+
+    <Style Selector="Button.colhead">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Foreground" Value="{DynamicResource DimBrush}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.colhead.right">
+      <Setter Property="HorizontalContentAlignment" Value="Right" />
+    </Style>
+    <Style Selector="Button.colhead:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+
+    <Style Selector="ListBox#DetailsList ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="ListBox#DetailsList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="ListBox#DetailsList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+    <Style Selector="ListBox#DetailsList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+
+    <Style Selector="ListBox#GridList ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="4" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="ListBox#GridList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="ListBox#GridList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+    <Style Selector="ListBox#GridList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+
+    <Style Selector="Border.itemframe">
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1.5" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="Border.itemframe.droptarget">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Background" Value="{DynamicResource BadgeBrush}" />
+    </Style>
+
     <Style Selector="Border#FileDropArea.dragover">
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
   </Window.Styles>
 
-  <DockPanel Margin="20,18">
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-      <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-        <Button Content="{l:T 'Camera'}" Command="{Binding GoCameraCommand}" />
-        <Button Content="{l:T 'Screenshots'}" Command="{Binding GoScreenshotsCommand}" />
-        <Button Content="{l:T 'Downloads'}" Command="{Binding GoDownloadsCommand}" />
-        <Button Content="{l:T 'Storage'}" Command="{Binding GoStorageCommand}" />
-      </StackPanel>
-    </Grid>
+  <DockPanel>
+    <!-- Top navigation & address bar -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,8">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <Button Classes="tool" Content="←" Command="{Binding GoBackCommand}" IsEnabled="{Binding CanGoBack}" ToolTip.Tip="{l:T 'Back (Alt+Left)'}" />
+          <Button Classes="tool" Content="→" Command="{Binding GoForwardCommand}" IsEnabled="{Binding CanGoForward}" ToolTip.Tip="{l:T 'Forward (Alt+Right)'}" />
+          <Button Classes="tool" Content="↑" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" ToolTip.Tip="{l:T 'Up one folder (Alt+Up)'}" />
+          <Button Classes="tool" Content="↻" Command="{Binding RefreshCommand}" ToolTip.Tip="{l:T 'Refresh (F5)'}" />
+        </StackPanel>
 
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
-      <Button Content="↑" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" Margin="0,0,8,0" ToolTip.Tip="{l:T 'Up one folder'}" />
-      <TextBox Grid.Column="1" Text="{Binding CurrentPath}" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="12.5" />
-      <Button Grid.Column="2" Content="{l:T 'Refresh'}" Command="{Binding RefreshCommand}" Margin="8,0,0,0" />
-    </Grid>
+        <Border x:Name="AddressBarBorder" Grid.Column="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2" MinHeight="32">
+          <Panel>
+            <!-- Clickable breadcrumbs -->
+            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !IsEditingPath}">
+              <ScrollViewer x:Name="BreadcrumbScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <ItemsControl ItemsSource="{Binding Breadcrumbs}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:BreadcrumbSegment">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <TextBlock Text="›" Classes="dim" Margin="1,0" VerticalAlignment="Center" IsVisible="{Binding ShowSeparator}" />
+                          <Button Classes="crumb" Content="{Binding Label}" Command="{Binding ActivateCommand}" ToolTip.Tip="{Binding Path}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+              <Button Grid.Column="1" Classes="flat" Padding="6,2" Content="✎" Command="{Binding BeginEditPathCommand}" ToolTip.Tip="{l:T 'Edit path (Ctrl+L)'}" />
+            </Grid>
 
-    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
-      <TextBlock Text="{Binding Message}" Foreground="{Binding MessageBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
-      <Button Grid.Column="1" x:Name="CloseButton" Content="{l:T 'Close'}" MinWidth="90" IsCancel="True" Margin="12,0,0,0" />
-    </Grid>
+            <!-- Direct editable path box -->
+            <TextBox x:Name="PathInput" Text="{Binding EditablePath}" IsVisible="{Binding IsEditingPath}"
+                     BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center"
+                     FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="12.5" Padding="4,2" />
+          </Panel>
+        </Border>
 
-    <Grid ColumnDefinitions="*,16,210">
-      <Border x:Name="FileDropArea" DragDrop.AllowDrop="True" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+        <!-- Search filter box -->
+        <Grid Grid.Column="2" Width="225">
+          <TextBox x:Name="SearchBox" Text="{Binding SearchText}" PlaceholderText="{l:T 'Filter folder… (Ctrl+F)'}"
+                   MinHeight="32" Padding="10,5,28,5" VerticalContentAlignment="Center" />
+          <Button Classes="flat" Content="✕" FontSize="11" Padding="6,3" HorizontalAlignment="Right" VerticalAlignment="Center"
+                  Margin="0,0,4,0" IsVisible="{Binding HasSearchText}" Command="{Binding ClearSearchCommand}"
+                  ToolTip.Tip="{l:T 'Clear filter'}" />
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!-- Action command bar -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,7">
+      <Grid ColumnDefinitions="*,12,Auto">
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <DropDownButton x:Name="UploadDropButton" Classes="cmd accent" Content="{l:T 'Upload'}" IsEnabled="{Binding !IsTransferring}">
+              <DropDownButton.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                  <MenuItem Header="{l:T 'Upload files…'}" Command="{Binding UploadFilesCommand}" />
+                  <MenuItem Header="{l:T 'Upload folder…'}" Command="{Binding UploadFolderCommand}" />
+                </MenuFlyout>
+              </DropDownButton.Flyout>
+            </DropDownButton>
+
+            <Button Classes="cmd" Content="{l:T 'Download…'}" Command="{Binding DownloadCommand}" ToolTip.Tip="{l:T 'Save selected files or folders to PC'}" />
+            <Button Classes="cmd" Content="{l:T 'New folder'}" Command="{Binding NewFolderCommand}" ToolTip.Tip="{l:T 'Create new folder (Ctrl+Shift+N)'}" />
+
+            <Border Width="1" Background="{DynamicResource LineBrush}" Margin="3,4" />
+
+            <Button Classes="cmd" Content="{l:T 'Rename'}" Command="{Binding RenameCommand}" ToolTip.Tip="{l:T 'Rename selected item (F2)'}" />
+            <Button Classes="cmd" Content="{l:T 'Cut'}" Command="{Binding CutCommand}" ToolTip.Tip="{l:T 'Cut (Ctrl+X)'}" />
+            <Button Classes="cmd" Content="{l:T 'Copy'}" Command="{Binding CopyCommand}" ToolTip.Tip="{l:T 'Copy (Ctrl+C)'}" />
+            <Button Classes="cmd" Content="{Binding PasteButtonLabel}" Command="{Binding PasteCommand}" IsVisible="{Binding HasClipboard}" ToolTip.Tip="{l:T 'Paste into current folder (Ctrl+V)'}" />
+            <Button Classes="cmd danger" Content="{l:T 'Delete'}" Command="{Binding DeleteCommand}" ToolTip.Tip="{l:T 'Delete selected items (Del)'}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <Border Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="2">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="tool" Classes.active="{Binding IsDetailsView}" Content="☰" Command="{Binding SetDetailsViewCommand}" ToolTip.Tip="{l:T 'Details view'}" Padding="8,4" MinHeight="26" />
+              <Button Classes="tool" Classes.active="{Binding IsGridView}" Content="⊞" Command="{Binding SetGridViewCommand}" ToolTip.Tip="{l:T 'Grid view'}" Padding="8,4" MinHeight="26" />
+            </StackPanel>
+          </Border>
+
+          <DropDownButton x:Name="SortDropButton" Classes="cmd" Content="{Binding SortSummaryLabel}">
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="{Binding SortNameMenuHeader}" Command="{Binding SortByCommand}" CommandParameter="name" />
+                <MenuItem Header="{Binding SortDateMenuHeader}" Command="{Binding SortByCommand}" CommandParameter="date" />
+                <MenuItem Header="{Binding SortSizeMenuHeader}" Command="{Binding SortByCommand}" CommandParameter="size" />
+                <MenuItem Header="{Binding SortTypeMenuHeader}" Command="{Binding SortByCommand}" CommandParameter="type" />
+                <Separator />
+                <MenuItem Header="{Binding SortAscMenuHeader}" Command="{Binding SetSortDirectionCommand}" CommandParameter="asc" />
+                <MenuItem Header="{Binding SortDescMenuHeader}" Command="{Binding SetSortDirectionCommand}" CommandParameter="desc" />
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
+
+          <DropDownButton x:Name="OptionsDropButton" Classes="cmd" Content="⋯" ToolTip.Tip="{l:T 'More options'}">
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="{Binding ShowHiddenMenuHeader}" Command="{Binding ToggleShowHiddenCommand}" />
+                <MenuItem Header="{l:T 'Copy current path'}" Command="{Binding CopyPathCommand}" />
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Bottom status footer -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,7">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <TextBlock Text="{Binding SelectionSummaryText}" Classes="small" VerticalAlignment="Center" />
+          <Border Background="{DynamicResource BadgeBrush}" CornerRadius="4" Padding="7,2" IsVisible="{Binding HasClipboard}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="{Binding ClipboardBannerText}" FontSize="11.5" Foreground="{DynamicResource LinkBrush}" VerticalAlignment="Center" />
+              <Button Classes="flat" Content="✕" FontSize="10.5" Padding="3,0" MinHeight="0" Command="{Binding ClearClipboardCommand}" ToolTip.Tip="{l:T 'Clear clipboard'}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <TextBlock Grid.Column="1" Text="{Binding Message}" Foreground="{Binding MessageBrush}" FontSize="12.5"
+                   TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" />
+
+        <Button Grid.Column="2" x:Name="CloseButton" Content="{l:T 'Close'}" MinWidth="82" Padding="12,5" />
+      </Grid>
+    </Border>
+
+    <!-- Live determinate transfer progress panel -->
+    <Border DockPanel.Dock="Bottom" IsVisible="{Binding IsTransferring}" Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10">
+      <Grid RowDefinitions="Auto,6,Auto,4,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+        <TextBlock Text="{Binding TransferTitle}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="{Binding TransferMetrics}" Classes="small mono" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Grid.RowSpan="5" Content="{l:T 'Cancel'}" Command="{Binding CancelTransferCommand}"
+                IsEnabled="{Binding CanCancelTransfer}" VerticalAlignment="Center" Padding="12,5" />
+
+        <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Minimum="0" Maximum="100" Value="{Binding TransferPercent}"
+                     IsIndeterminate="{Binding TransferIndeterminate}" Height="7" CornerRadius="3" />
+
+        <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Text="{Binding TransferDetail}" Classes="small"
+                   TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </Border>
+
+    <!-- Main workspace: Left Places sidebar + Right file listing -->
+    <Grid ColumnDefinitions="205,1,*">
+      <!-- Left sidebar -->
+      <Border Grid.Column="0" Background="{DynamicResource HeaderBrush}">
+        <DockPanel>
+          <Border DockPanel.Dock="Bottom" IsVisible="{Binding HasStorageUsage}"
+                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="12,10">
+            <StackPanel Spacing="5">
+              <TextBlock Text="{l:T 'Internal storage'}" FontSize="12" FontWeight="SemiBold" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding StorageUsedPercent}" Height="5" CornerRadius="3" />
+              <TextBlock Text="{Binding StorageSummaryText}" Classes="small" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
+
+          <ScrollViewer Padding="10,12">
+            <StackPanel Spacing="14">
+              <StackPanel Spacing="3">
+                <TextBlock Text="{l:T 'Quick access'}" Classes="small" FontWeight="SemiBold" Margin="8,0,0,4" />
+                <ItemsControl ItemsSource="{Binding QuickPlaces}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SidebarPlace">
+                      <Button Classes="place" Classes.active="{Binding IsActive}" Command="{Binding ActivateCommand}" ToolTip.Tip="{Binding Path}">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <TextBlock Text="{Binding IconGlyph}" FontSize="14" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+
+              <StackPanel Spacing="3">
+                <TextBlock Text="{l:T 'Device'}" Classes="small" FontWeight="SemiBold" Margin="8,0,0,4" />
+                <ItemsControl ItemsSource="{Binding StoragePlaces}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SidebarPlace">
+                      <Button Classes="place" Classes.active="{Binding IsActive}" Command="{Binding ActivateCommand}" ToolTip.Tip="{Binding Path}">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                          <TextBlock Text="{Binding IconGlyph}" FontSize="14" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+
+      <Border Grid.Column="1" Background="{DynamicResource LineBrush}" />
+
+      <!-- Right file area + drag & drop target -->
+      <Border x:Name="FileDropArea" Grid.Column="2" DragDrop.AllowDrop="True" Background="{DynamicResource PanelBrush}" BorderThickness="2" BorderBrush="Transparent">
         <Panel>
-          <ListBox x:Name="FileList" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Background="Transparent">
+          <!-- Details view -->
+          <DockPanel IsVisible="{Binding IsDetailsView}">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="10,2,18,2">
+              <Grid ColumnDefinitions="*,155,95,95">
+                <Button Classes="colhead" Command="{Binding SortByCommand}" CommandParameter="name">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Text="{l:T 'Name'}" />
+                    <TextBlock Text="{Binding NameSortGlyph}" IsVisible="{Binding NameSortGlyph, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Classes="colhead" Command="{Binding SortByCommand}" CommandParameter="date">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Text="{l:T 'Modified'}" />
+                    <TextBlock Text="{Binding DateSortGlyph}" IsVisible="{Binding DateSortGlyph, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="2" Classes="colhead" Command="{Binding SortByCommand}" CommandParameter="type">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Text="{l:T 'Type'}" />
+                    <TextBlock Text="{Binding TypeSortGlyph}" IsVisible="{Binding TypeSortGlyph, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="3" Classes="colhead right" Command="{Binding SortByCommand}" CommandParameter="size">
+                  <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right">
+                    <TextBlock Text="{Binding SizeSortGlyph}" IsVisible="{Binding SizeSortGlyph, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Text="{l:T 'Size'}" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </Border>
+
+            <ListBox x:Name="DetailsList" SelectionMode="Multiple" ItemsSource="{Binding FilteredItems}" Background="Transparent">
+              <ListBox.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="{l:T 'Open folder'}" Command="{Binding OpenFolderCommand}" IsVisible="{Binding IsSingleDirSelected}" />
+                  <MenuItem Header="{l:T 'Download…'}" Command="{Binding DownloadCommand}" IsVisible="{Binding HasSelection}" />
+                  <Separator IsVisible="{Binding HasSelection}" />
+                  <MenuItem Header="{l:T 'Rename…'}" InputGesture="F2" Command="{Binding RenameCommand}" IsVisible="{Binding IsSingleSelection}" />
+                  <MenuItem Header="{l:T 'Cut'}" InputGesture="Ctrl+X" Command="{Binding CutCommand}" IsVisible="{Binding HasSelection}" />
+                  <MenuItem Header="{l:T 'Copy'}" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" IsVisible="{Binding HasSelection}" />
+                  <MenuItem Header="{Binding PasteButtonLabel}" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" IsVisible="{Binding HasClipboard}" />
+                  <MenuItem Header="{l:T 'Copy path'}" Command="{Binding CopyPathCommand}" />
+                  <Separator />
+                  <MenuItem Header="{l:T 'New folder…'}" InputGesture="Ctrl+Shift+N" Command="{Binding NewFolderCommand}" />
+                  <MenuItem Header="{l:T 'Upload files…'}" Command="{Binding UploadFilesCommand}" />
+                  <MenuItem Header="{l:T 'Upload folder…'}" Command="{Binding UploadFolderCommand}" />
+                  <Separator IsVisible="{Binding HasSelection}" />
+                  <MenuItem Classes="danger" Header="{l:T 'Delete…'}" InputGesture="Delete" Command="{Binding DeleteCommand}" IsVisible="{Binding HasSelection}" />
+                </ContextMenu>
+              </ListBox.ContextMenu>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:DeviceFileItem">
+                  <Border Classes="itemframe" Classes.droptarget="{Binding IsDropTarget}" Padding="10,5" Margin="2,1"
+                          Opacity="{Binding ItemOpacity}" ToolTip.Tip="{Binding TooltipText}">
+                    <Grid ColumnDefinitions="*,155,95,95" ColumnSpacing="6">
+                      <Grid ColumnDefinitions="34,*" ColumnSpacing="10" VerticalAlignment="Center">
+                        <Border Width="30" Height="30" CornerRadius="5" ClipToBounds="True" Background="{DynamicResource HeaderBrush}">
+                          <Panel>
+                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" IsVisible="{Binding HasThumbnail}" />
+                            <TextBlock Text="{Binding IconGlyph}" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasThumbnail}" />
+                          </Panel>
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="Medium" FontSize="13.5" />
+                      </Grid>
+                      <TextBlock Grid.Column="1" Text="{Binding DateText}" Classes="dim" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0" />
+                      <TextBlock Grid.Column="2" Text="{Binding TypeText}" Classes="dim" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0" />
+                      <TextBlock Grid.Column="3" Text="{Binding SizeText}" Classes="dim mono" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="6,0" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+
+          <!-- Grid / thumbnail view -->
+          <ListBox x:Name="GridList" IsVisible="{Binding IsGridView}" SelectionMode="Multiple" ItemsSource="{Binding FilteredItems}"
+                   Background="Transparent" Padding="10" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
             <ListBox.ContextMenu>
               <ContextMenu>
-                <MenuItem Header="{l:T 'Open folder'}" Command="{Binding OpenFolderCommand}" IsVisible="{Binding IsSelectedDir}" />
-                <MenuItem Header="{l:T 'Save to PC…'}" Command="{Binding DownloadCommand}" IsVisible="{Binding IsSelectedFile}" />
+                <MenuItem Header="{l:T 'Open folder'}" Command="{Binding OpenFolderCommand}" IsVisible="{Binding IsSingleDirSelected}" />
+                <MenuItem Header="{l:T 'Download…'}" Command="{Binding DownloadCommand}" IsVisible="{Binding HasSelection}" />
+                <Separator IsVisible="{Binding HasSelection}" />
+                <MenuItem Header="{l:T 'Rename…'}" InputGesture="F2" Command="{Binding RenameCommand}" IsVisible="{Binding IsSingleSelection}" />
+                <MenuItem Header="{l:T 'Cut'}" InputGesture="Ctrl+X" Command="{Binding CutCommand}" IsVisible="{Binding HasSelection}" />
+                <MenuItem Header="{l:T 'Copy'}" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" IsVisible="{Binding HasSelection}" />
+                <MenuItem Header="{Binding PasteButtonLabel}" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" IsVisible="{Binding HasClipboard}" />
+                <MenuItem Header="{l:T 'Copy path'}" Command="{Binding CopyPathCommand}" />
                 <Separator />
-                <MenuItem Header="{l:T 'Upload files…'}" Command="{Binding UploadCommand}" />
-                <MenuItem Header="{l:T 'New folder…'}" Command="{Binding NewFolderCommand}" />
-                <Separator />
-                <MenuItem Classes="danger" Header="{l:T 'Delete…'}" Command="{Binding DeleteCommand}" />
+                <MenuItem Header="{l:T 'New folder…'}" InputGesture="Ctrl+Shift+N" Command="{Binding NewFolderCommand}" />
+                <MenuItem Header="{l:T 'Upload files…'}" Command="{Binding UploadFilesCommand}" />
+                <MenuItem Header="{l:T 'Upload folder…'}" Command="{Binding UploadFolderCommand}" />
+                <Separator IsVisible="{Binding HasSelection}" />
+                <MenuItem Classes="danger" Header="{l:T 'Delete…'}" InputGesture="Delete" Command="{Binding DeleteCommand}" IsVisible="{Binding HasSelection}" />
               </ContextMenu>
             </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:DeviceFileItem">
-                <Grid ColumnDefinitions="48,*,Auto,Auto" ColumnSpacing="10">
-                  <Border Width="44" Height="44" CornerRadius="6" ClipToBounds="True" Background="{DynamicResource HeaderBrush}">
-                    <Panel>
-                      <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" IsVisible="{Binding HasThumbnail}" />
-                      <TextBlock Text="{Binding IconGlyph}" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasThumbnail}" />
+                <Border Classes="itemframe" Classes.droptarget="{Binding IsDropTarget}" Width="174" Height="156" Padding="8"
+                        Opacity="{Binding ItemOpacity}" ToolTip.Tip="{Binding TooltipText}">
+                  <Grid RowDefinitions="94,Auto,Auto" RowSpacing="5">
+                    <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource HeaderBrush}">
+                      <Panel>
+                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" IsVisible="{Binding HasThumbnail}" />
+                        <TextBlock Text="{Binding IconGlyph}" FontSize="34" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasThumbnail}" />
+                      </Panel>
+                    </Border>
+                    <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="12" FontWeight="Medium" MaxLines="1"
+                               TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Center" />
+                    <Panel Grid.Row="2">
+                      <TextBlock Text="{Binding SizeText}" Classes="small mono" HorizontalAlignment="Center" IsVisible="{Binding !IsDir}" />
+                      <TextBlock Text="{Binding TypeText}" Classes="small" HorizontalAlignment="Center" IsVisible="{Binding IsDir}" />
                     </Panel>
-                  </Border>
-                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
-                    <TextBlock Text="{Binding DateText}" Classes="dim" FontSize="11.5" />
-                  </StackPanel>
-                  <TextBlock Grid.Column="2" Text="{Binding SizeText}" Classes="dim mono" FontSize="12" VerticalAlignment="Center" />
-                </Grid>
+                  </Grid>
+                </Border>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" VerticalAlignment="Top" />
+
+          <!-- Empty folder / empty search state -->
+          <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <TextBlock Text="📂" FontSize="36" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyMessage}" Classes="dim" FontSize="14" HorizontalAlignment="Center" />
+            <Button Content="{l:T 'Clear filter'}" Command="{Binding ClearSearchCommand}" IsVisible="{Binding HasSearchText}" HorizontalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Drag-over hint pill -->
+          <Border IsVisible="{Binding IsDragOver}" IsHitTestVisible="False" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                  Margin="0,0,0,18" Background="{DynamicResource AccentBrush}" CornerRadius="20" Padding="16,8">
+            <TextBlock Text="{Binding DragOverPrompt}" Foreground="#ffffff" FontWeight="SemiBold" FontSize="13" />
+          </Border>
+
+          <!-- Loading indicator -->
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" VerticalAlignment="Top" Height="3" />
         </Panel>
       </Border>
-
-      <StackPanel Grid.Column="2" Spacing="8">
-        <TextBlock Text="{l:T 'Actions'}" Classes="dim" FontSize="12" />
-        <Button Classes="accent" HorizontalAlignment="Stretch" Content="{l:T 'Save to PC…'}" Command="{Binding DownloadCommand}" />
-        <Button HorizontalAlignment="Stretch" Content="{l:T 'Open folder'}" Command="{Binding OpenFolderCommand}" />
-        <Button HorizontalAlignment="Stretch" Content="{l:T 'Upload files…'}" Command="{Binding UploadCommand}" />
-        <Button HorizontalAlignment="Stretch" Content="{l:T 'New folder…'}" Command="{Binding NewFolderCommand}" />
-        <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,6" />
-        <Button Classes="danger" HorizontalAlignment="Stretch" Content="{l:T 'Delete…'}" Command="{Binding DeleteCommand}" />
-        <TextBlock Classes="dim" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Text="{l:T 'Double-click a folder to open it, or a file to save it to your PC. Drop files here to upload them. Tip: turn on Auto-save new photos in Settings to copy new shots automatically.'}" />
-      </StackPanel>
     </Grid>
   </DockPanel>
 </Window>

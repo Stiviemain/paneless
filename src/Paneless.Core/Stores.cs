@@ -58,6 +58,12 @@ public sealed class AppSettings
     public bool AutoDownloadMedia { get; set; }
     /// <summary>Opt-in: watch notifications via on-device accessibility to preview and auto-copy 2FA verification codes.</summary>
     public bool AutoCopyOtp { get; set; }
+    /// <summary>Whether the first-run setup guide has been completed or skipped.</summary>
+    public bool OnboardingCompleted { get; set; }
+    /// <summary>Keep the localhost HTTP/WebSocket browser bridge ready while Paneless runs so saved bookmarks work anytime.</summary>
+    public bool BrowserServerKeepReady { get; set; }
+    /// <summary>Fixed localhost port for browser tabs and saved bookmarks (default 47831).</summary>
+    public int BrowserServerPort { get; set; } = 47831;
 }
 
 public sealed class UnlockEntry

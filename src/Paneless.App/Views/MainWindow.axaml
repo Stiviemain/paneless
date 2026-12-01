@@ -281,7 +281,7 @@
             <Button Classes="searchclear" Content="✕" Command="{Binding ClearSearchCommand}" IsVisible="{Binding HasSearch}" ToolTip.Tip="{l:T 'Clear'}" />
           </TextBox.InnerRightContent>
         </TextBox>
-        <DropDownButton Content="{l:T '+ Add device'}" ToolTip.Tip="{l:T 'Pair a new device, or connect one by its address'}">
+        <DropDownButton x:Name="AddDeviceButton" Content="{l:T '+ Add device'}" ToolTip.Tip="{l:T 'Pair a new device, or connect one by its address'}">
           <DropDownButton.Flyout>
             <Flyout Placement="BottomEdgeAlignedRight">
               <StackPanel Width="330" Spacing="10" Margin="4">
@@ -298,11 +298,17 @@
                   </TextBox>
                   <Button Grid.Column="2" Content="{l:T 'Connect'}" Command="{Binding ConnectCommand}" />
                 </Grid>
+                <Border Height="1" Background="{DynamicResource LineBrush}" Opacity="0.7" Margin="0,2,0,0" />
+                <Button Classes="flat" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Content="{l:T 'Setup guide (USB &amp; Wireless debugging)…'}" Click="OpenOnboardingFromFlyout" />
               </StackPanel>
             </Flyout>
           </DropDownButton.Flyout>
         </DropDownButton>
         <Button Content="{l:T 'Scripts'}" Command="{Binding OpenScriptsCommand}" ToolTip.Tip="{l:T 'Your saved adb commands and the built-in ones'}" />
+        <Button Padding="9,7" Command="{Binding OpenOnboardingCommand}" ToolTip.Tip="{l:T 'Setup guide (USB &amp; Wireless debugging)'}">
+          <Path Classes="icon" Data="M12 21 A9 9 0 1 1 12 3 A9 9 0 1 1 12 21 Z M9.2 9.2 A2.8 2.8 0 0 1 14.6 10.1 C14.6 12 12 12.6 12 14.3 M12 17.5 H12.01" />
+        </Button>
         <Button Padding="10,7" ToolTip.Tip="{l:T 'Support Paneless'}">
           <TextBlock Text="♥" Foreground="#ea4aaa" FontSize="15" />
           <Button.Flyout>
@@ -373,6 +379,8 @@
               <MenuItem Header="{l:T 'Displays &amp; camera'}">
                 <MenuItem Header="{l:T 'Open a second screen'}" Command="{Binding SecondScreenCommand}" />
                 <MenuItem Header="{l:T 'Pop out current app'}" Command="{Binding PopOutCurrentAppCommand}" />
+                <MenuItem Header="{l:T 'Mirror in browser'}" Command="{Binding MirrorInBrowserCommand}" />
+                <MenuItem Header="{l:T 'Second screen in browser'}" Command="{Binding SecondScreenInBrowserCommand}" />
                 <Separator />
                 <MenuItem Header="{l:T 'Back camera'}" Command="{Binding CameraBackCommand}" />
                 <MenuItem Header="{l:T 'Front camera'}" Command="{Binding CameraFrontCommand}" />
@@ -383,7 +391,7 @@
               </MenuItem>
               <Separator />
               <MenuItem Header="{l:T 'Arrange all mirror windows'}" Command="{Binding ArrangeAllCommand}" />
-              <MenuItem Header="{l:T 'Export for remote tools…'}" Command="{Binding ExportConnectionsCommand}" />
+              <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportConnectionsCommand}" />
               <MenuItem Header="{l:T 'Device settings…'}" Command="{Binding DeviceSettingsCommand}" />
             </MenuFlyout>
           </DropDownButton.Flyout>
@@ -449,6 +457,8 @@
                 <MenuItem Header="{l:T 'Displays &amp; camera'}">
                   <MenuItem Header="{l:T 'Open a second screen'}" Command="{Binding SecondScreenCommand}" />
                   <MenuItem Header="{l:T 'Pop out current app'}" Command="{Binding PopOutCurrentAppCommand}" />
+                  <MenuItem Header="{l:T 'Mirror in browser'}" Command="{Binding MirrorInBrowserCommand}" />
+                  <MenuItem Header="{l:T 'Second screen in browser'}" Command="{Binding SecondScreenInBrowserCommand}" />
                   <Separator />
                   <MenuItem Header="{l:T 'Back camera'}" Command="{Binding CameraBackCommand}" />
                   <MenuItem Header="{l:T 'Front camera'}" Command="{Binding CameraFrontCommand}" />
@@ -475,7 +485,7 @@
                 </MenuItem>
                 <Separator />
                 <MenuItem Name="MoveMenu" Header="{l:T 'Move to group'}" />
-                <MenuItem Header="{l:T 'Export for remote tools…'}" Command="{Binding ExportConnectionsCommand}" />
+                <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportConnectionsCommand}" />
                 <MenuItem Header="{l:T 'Device settings…'}" Command="{Binding DeviceSettingsCommand}" />
               </ContextMenu>
             </ListBox.ContextMenu>
@@ -493,7 +503,7 @@
                       <MenuItem Header="{l:T 'Arrange this group’s mirror windows'}" Command="{Binding ArrangeCommand}" />
                       <Separator />
                       <MenuItem Header="{l:T 'Group settings…'}" Command="{Binding SettingsCommand}" IsVisible="{Binding IsUserGroup}" />
-                      <MenuItem Header="{l:T 'Export for remote tools…'}" Command="{Binding ExportConnectionsCommand}" />
+                      <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportConnectionsCommand}" />
                       <Separator />
                       <MenuItem Header="{l:T 'Organize group'}" IsVisible="{Binding IsUserGroup}">
                         <MenuItem Header="{l:T 'Rename…'}" Command="{Binding RenameCommand}" />
@@ -540,9 +550,11 @@
 
             </ListBox.DataTemplates>
           </ListBox>
-          <TextBlock IsVisible="{Binding IsEmpty}" Text="{Binding EmptyText}" Classes="dim"
-                     TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
-                     Margin="24" />
+          <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24">
+            <TextBlock Text="{Binding EmptyText}" Classes="dim" TextAlignment="Center" TextWrapping="Wrap" />
+            <Button Content="{l:T 'Open setup guide…'}" Command="{Binding OpenOnboardingCommand}"
+                    HorizontalAlignment="Center" IsVisible="{Binding ShowEmptySetupGuide}" />
+          </StackPanel>
         </Panel>
       </DockPanel>
     </Border>

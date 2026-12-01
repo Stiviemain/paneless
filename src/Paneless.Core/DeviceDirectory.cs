@@ -30,24 +30,6 @@ public sealed class DeviceDirectory(AdbClient adb, DataStore data)
     public UnlockStatus UnlockStatusFor(string? sn) =>
         sn == null || !data.Unlock.TryGetValue(sn, out var u) ? UnlockStatus.None : u.Enabled ? UnlockStatus.On : UnlockStatus.Paused;
 
-    async Task<DeviceInfo?> InfoAsync(string serial)
-    {
-        if (_info.TryGetValue(serial, out var cached)) return cached;
-        var info = await adb.GetDeviceInfoAsync(serial);
-        if (info == null) return null;
-        _info[serial] = info;
-        if (info.Sn.Length > 0)
-        {
-            data.Known.TryGetValue(info.Sn, out var old);
-            if (old == null || old.Name != info.Name || old.Type != info.Type || old.Model != info.Model)
-            {
-                data.Known[info.Sn] = new KnownDevice { Name = info.Name, Model = info.Model, Type = info.Type };
-                data.SaveKnown();
-            }
-        }
-        return info;
-    }
-
     public static bool IsNetworkSerial(string serial) =>
         serial.Contains(':') || serial.Contains("._adb-tls-connect");
 
@@ -56,11 +38,44 @@ public sealed class DeviceDirectory(AdbClient adb, DataStore data)
 
     public async Task<IReadOnlyList<DeviceRow>> GetRowsAsync(ISet<string> mirroringSerials)
     {
-        var mdns = await adb.GetMdnsServicesAsync();
-        var devices = await adb.GetDevicesAsync();
+        var mdnsTask = adb.GetMdnsServicesAsync();
+        var devicesTask = adb.GetDevicesAsync();
+        await Task.WhenAll(mdnsTask, devicesTask);
+        var mdns = await mdnsTask;
+        var devices = await devicesTask;
+
         var infos = new Dictionary<string, DeviceInfo>();
+        var toFetch = new List<string>();
         foreach (var d in devices)
-            if (d.State == "device" && await InfoAsync(d.Serial) is { } info) infos[d.Serial] = info;
+        {
+            if (d.State != "device") continue;
+            if (_info.TryGetValue(d.Serial, out var cached)) infos[d.Serial] = cached;
+            else toFetch.Add(d.Serial);
+        }
+
+        if (toFetch.Count > 0)
+        {
+            var fetched = await Task.WhenAll(toFetch.Distinct().Select(async serial =>
+                (Serial: serial, Info: await adb.GetDeviceInfoAsync(serial))));
+            var knownChanged = false;
+            foreach (var (serial, info) in fetched)
+            {
+                if (info == null) continue;
+                _info[serial] = info;
+                infos[serial] = info;
+                if (info.Sn.Length > 0)
+                {
+                    data.Known.TryGetValue(info.Sn, out var old);
+                    if (old == null || old.Name != info.Name || old.Type != info.Type || old.Model != info.Model)
+                    {
+                        data.Known[info.Sn] = new KnownDevice { Name = info.Name, Model = info.Model, Type = info.Type };
+                        knownChanged = true;
+                    }
+                }
+            }
+            if (knownChanged) data.SaveKnown();
+        }
+
         return Merge(devices, mdns, infos, data.Known, mirroringSerials, UnlockStatusFor);
     }
 
@@ -93,9 +108,14 @@ public sealed class DeviceDirectory(AdbClient adb, DataStore data)
             var sn = !string.IsNullOrEmpty(info?.Sn) ? info!.Sn
                    : isNet ? AdbClient.SnFromInstance(d.Serial)
                    : (!IsEmulatorSerial(d.Serial) ? d.Serial : null);
-            if (sn != null && !seenSn.Add(sn)) continue;   // same device listed twice by adb
             var ip = AdbClient.IsIpPort(d.Serial) ? d.Serial.Split(':')[0] : null;
             var svc = mdns.FirstOrDefault(s => (sn != null && s.Sn == sn) || (ip != null && s.Ip == ip));
+            // When a Wi-Fi device leaves and returns on a new Wireless debugging port, adb keeps the old endpoint
+            // as "offline" while mDNS already advertises the fresh Connect port — let the fresh mDNS row win.
+            if (d.State == "offline" && isNet && svc is { Connect: { Length: > 0 } freshAddr }
+                && !string.Equals(freshAddr, d.Serial, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (sn != null && !seenSn.Add(sn)) continue;   // same device listed twice by adb
             ip ??= svc?.Ip;
             if (ip != null) seenIp.Add(ip);
             var known = sn != null && knownDevices.TryGetValue(sn, out var k) ? k : null;

@@ -29,8 +29,9 @@
             <ListBox.ContextMenu>
               <ContextMenu>
                 <MenuItem Header="{l:T 'Open'}" Command="{Binding OpenCommand}" />
+                <MenuItem Header="{l:T 'Open in browser'}" Command="{Binding OpenInBrowserCommand}" />
                 <MenuItem Header="{Binding SelectedShortcutLabel}" Command="{Binding ShortcutCommand}" IsEnabled="{Binding CanCreateShortcuts}" />
-                <MenuItem Header="{l:T 'Export for remote tools…'}" Command="{Binding ExportSelectedCommand}" />
+                <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportSelectedCommand}" />
                 <Separator />
                 <MenuItem Header="{l:T 'Read the icon again'}" Command="{Binding ReloadIconCommand}" />
                 <MenuItem Header="{l:T 'Forget the window’s place'}" Command="{Binding ForgetPlaceCommand}" IsVisible="{Binding SelectedHasPlace}" />
@@ -45,6 +46,7 @@
                   <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="1">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock Classes="small" Text="{Binding DeviceText}" Foreground="{Binding DeviceBrush}" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Height="2" MinHeight="2" IsIndeterminate="True" IsVisible="{Binding IsOpening}" Margin="0,3,0,0" />
                   </StackPanel>
                 </Grid>
               </DataTemplate>
@@ -71,11 +73,15 @@
             </StackPanel>
           </Grid>
 
-          <WrapPanel ItemSpacing="8" LineSpacing="8">
-            <Button Classes="accent" Content="{l:T 'Open'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenCommand}" />
-            <Button Content="{l:T 'Export for remote tools…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ExportSelectedCommand}" />
-            <Button Classes="danger" Content="{l:T 'Remove…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).RemoveCommand}" />
-          </WrapPanel>
+          <StackPanel Spacing="6">
+            <WrapPanel ItemSpacing="8" LineSpacing="8">
+              <Button Classes="accent" Content="{Binding OpenButtonText}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenCommand}" />
+              <Button Content="{l:T 'Open in browser'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenInBrowserCommand}" />
+              <Button Content="{l:T 'Export connections…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ExportSelectedCommand}" />
+              <Button Classes="danger" Content="{l:T 'Remove…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).RemoveCommand}" />
+            </WrapPanel>
+            <ProgressBar Height="3" MinHeight="3" IsIndeterminate="True" IsVisible="{Binding IsOpening}" />
+          </StackPanel>
 
           <Border Classes="card" Padding="14">
             <StackPanel Spacing="10">
@@ -98,7 +104,7 @@
           <Border Classes="card" Padding="14">
             <StackPanel Spacing="10">
               <TextBlock Classes="heading" Text="{l:T 'Customize'}" />
-              <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
+              <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
                 <TextBlock Classes="label" VerticalAlignment="Center" Text="{l:T 'Name'}" />
                 <TextBox Grid.Column="1" MaxWidth="320" HorizontalAlignment="Left" MinWidth="220" Text="{Binding Name}" />
                 <TextBlock Grid.Row="1" Classes="label" VerticalAlignment="Center" Text="{l:T 'Window shape'}" />
@@ -115,6 +121,16 @@
                           ItemsSource="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ScaleChoices}" SelectedItem="{Binding Scale}" />
                 <TextBlock Grid.Row="4" Grid.Column="1" Classes="small" TextWrapping="Wrap"
                            Text="{l:T 'Lower makes text and buttons smaller so more fits without scrolling. Applies live while the app is open.'}" />
+                <TextBlock Grid.Row="5" Classes="label" VerticalAlignment="Center" Text="{l:T 'Audio'}" />
+                <ComboBox Grid.Row="5" Grid.Column="1" MinWidth="180" HorizontalAlignment="Left"
+                          ItemsSource="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).AudioChoices}" SelectedItem="{Binding Audio}" />
+                <TextBlock Grid.Row="6" Grid.Column="1" Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Play on this PC forwards audio to your computer (Android 11+). Applies live while the app is open.'}" />
+                <TextBlock Grid.Row="7" Classes="label" VerticalAlignment="Center" Text="{l:T 'Open with'}" />
+                <ComboBox Grid.Row="7" Grid.Column="1" MinWidth="180" HorizontalAlignment="Left"
+                          ItemsSource="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenModeChoices}" SelectedItem="{Binding OpenMode}" />
+                <TextBlock Grid.Row="8" Grid.Column="1" Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Choose Browser tab to open this app in Chrome, Edge, or Firefox by default instead of a desktop window.'}" />
               </Grid>
               <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasPlace}">
                 <Button Classes="flat" Content="{l:T 'Forget the window’s place'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ForgetPlaceCommand}" />

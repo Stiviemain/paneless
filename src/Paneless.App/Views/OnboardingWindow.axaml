@@ -1,0 +1,298 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="using:Paneless.App.Localization"
+        xmlns:vm="using:Paneless.App.ViewModels"
+        x:Class="Paneless.App.Views.OnboardingWindow"
+        x:DataType="vm:OnboardingViewModel"
+        Title="{l:T 'Quick setup guide'}"
+        Icon="/Assets/Paneless.ico"
+        Width="680" Height="620" MinWidth="620" MinHeight="560"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+
+  <Window.Styles>
+    <Style Selector="Button.steppill">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="8,7" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="{DynamicResource DimBrush}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.steppill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.steppill.on /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+    <Style Selector="Button.steppill.on">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.brandpill">
+      <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="Margin" Value="0,0,6,6" />
+      <Setter Property="Foreground" Value="{DynamicResource DimBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+    </Style>
+    <Style Selector="Button.brandpill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.brandpill.on /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelBrush}" />
+    </Style>
+    <Style Selector="Button.brandpill.on">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Border.stepnum">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Background" Value="{DynamicResource BadgeBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+    </Style>
+    <Style Selector="TextBlock.stepnumtext">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource LinkBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.tagpill">
+      <Setter Property="Background" Value="{DynamicResource BadgeBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.callout">
+      <Setter Property="Background" Value="{DynamicResource HeaderBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AmberBrush}" />
+      <Setter Property="BorderThickness" Value="3,1,1,1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="12,9" />
+    </Style>
+  </Window.Styles>
+
+  <DockPanel>
+    <!-- Header & clickable 4-step progress strip -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="22,16">
+      <StackPanel Spacing="12">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <Image Source="/Assets/Paneless.png" Width="28" Height="28" Margin="0,0,10,0" VerticalAlignment="Center"
+                 RenderOptions.BitmapInterpolationMode="HighQuality" />
+          <TextBlock Grid.Column="1" Text="{l:T 'Welcome to Paneless'}" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Classes="small" Text="{Binding StepCounterText}" VerticalAlignment="Center" />
+        </Grid>
+
+        <UniformGrid Columns="4">
+          <Button Classes="steppill" Classes.on="{Binding IsStep0}" Margin="0,0,4,0" Command="{Binding GoToStepCommand}" CommandParameter="0"
+                  Content="{l:T '1. How it works'}" />
+          <Button Classes="steppill" Classes.on="{Binding IsStep1}" Margin="2,0" Command="{Binding GoToStepCommand}" CommandParameter="1"
+                  Content="{l:T '2. Developer options'}" />
+          <Button Classes="steppill" Classes.on="{Binding IsStep2}" Margin="2,0" Command="{Binding GoToStepCommand}" CommandParameter="2"
+                  Content="{l:T '3. Debugging'}" />
+          <Button Classes="steppill" Classes.on="{Binding IsStep3}" Margin="4,0,0,0" Command="{Binding GoToStepCommand}" CommandParameter="3"
+                  Content="{l:T '4. Connect'}" />
+        </UniformGrid>
+      </StackPanel>
+    </Border>
+
+    <!-- Footer controls: Skip on the left; Back + Next/Done on the right -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="22,12">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button Classes="flat" Content="{l:T 'Skip'}" Command="{Binding SkipCommand}" IsCancel="True" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button Content="{l:T 'Back'}" Command="{Binding BackCommand}" IsVisible="{Binding CanGoBack}" />
+          <Button Classes="accent" Content="{Binding PrimaryButtonText}" Command="{Binding NextOrFinishCommand}"
+                  IsDefault="True" MinWidth="96" FontWeight="SemiBold" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Scrollable step content -->
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <Panel Margin="22,18">
+
+        <!-- Step 0: How Paneless works -->
+        <StackPanel IsVisible="{Binding IsStep0}" Spacing="14">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="heading" FontSize="17" Text="{l:T 'Most features build on USB &amp; Wireless debugging'}" />
+            <TextBlock Classes="dim" TextWrapping="Wrap"
+                       Text="{l:T 'Mirroring, Remote apps, the live Wall, Files, Apps, Quick controls, Scripts and AI assistants all talk to your Android device through Android’s built-in ADB debugging.'}" />
+          </StackPanel>
+
+          <Border Classes="card" Padding="16">
+            <StackPanel Spacing="12">
+              <StackPanel Spacing="2">
+                <TextBlock Text="{l:T 'Private and local'}" FontWeight="SemiBold" />
+                <TextBlock Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Everything runs straight between this PC and your devices over USB or your local Wi-Fi — no root, no account and no cloud server.'}" />
+              </StackPanel>
+              <Border Height="1" Background="{DynamicResource LineBrush}" Opacity="0.6" />
+              <StackPanel Spacing="2">
+                <TextBlock Text="{l:T 'One-time setup per device'}" FontWeight="SemiBold" />
+                <TextBlock Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Unlock Developer options once, turn on USB or Wireless debugging, and tap Allow on the phone.'}" />
+              </StackPanel>
+              <Border Height="1" Background="{DynamicResource LineBrush}" Opacity="0.6" />
+              <StackPanel Spacing="2">
+                <TextBlock Text="{l:T 'Skip anytime'}" FontWeight="SemiBold" />
+                <TextBlock Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Already set up, or want to look around first? Click Skip below — you can reopen this guide anytime from ?, + Add device, or Settings › About &amp; support.'}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- Step 1: Unlock Developer options across major Android brands/versions -->
+        <StackPanel IsVisible="{Binding IsStep1}" Spacing="12">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="heading" FontSize="17" Text="{l:T 'Step 1: Unlock Developer options'}" />
+            <TextBlock Classes="dim" TextWrapping="Wrap" Text="{l:T 'Choose your Android brand or device type:'}" />
+          </StackPanel>
+
+          <WrapPanel Orientation="Horizontal">
+            <Button Classes="brandpill" Classes.on="{Binding IsPixel}" Command="{Binding SelectBrandCommand}" CommandParameter="0"
+                    Content="{l:T 'Pixel / Android'}" />
+            <Button Classes="brandpill" Classes.on="{Binding IsSamsung}" Command="{Binding SelectBrandCommand}" CommandParameter="1"
+                    Content="{l:T 'Samsung'}" />
+            <Button Classes="brandpill" Classes.on="{Binding IsXiaomi}" Command="{Binding SelectBrandCommand}" CommandParameter="2"
+                    Content="{l:T 'Xiaomi'}" />
+            <Button Classes="brandpill" Classes.on="{Binding IsOnePlus}" Command="{Binding SelectBrandCommand}" CommandParameter="3"
+                    Content="{l:T 'OnePlus / OPPO'}" />
+            <Button Classes="brandpill" Classes.on="{Binding IsWearOs}" Command="{Binding SelectBrandCommand}" CommandParameter="4"
+                    Content="{l:T 'Wear OS'}" />
+          </WrapPanel>
+
+          <Border Classes="card" Padding="16">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="heading" Text="{Binding BrandTitle}" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="tagpill">
+                  <TextBlock Text="{Binding BrandSubtitle}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LinkBrush}" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="Auto,12,*" RowDefinitions="Auto,10,Auto,10,Auto">
+                <Border Classes="stepnum"><TextBlock Classes="stepnumtext" Text="1" /></Border>
+                <TextBlock Grid.Column="2" Text="{Binding BrandStep1}" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+                <Border Grid.Row="2" Classes="stepnum"><TextBlock Classes="stepnumtext" Text="2" /></Border>
+                <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding BrandStep2}" TextWrapping="Wrap" VerticalAlignment="Center" />
+
+                <Border Grid.Row="4" Classes="stepnum"><TextBlock Classes="stepnumtext" Text="3" /></Border>
+                <TextBlock Grid.Row="4" Grid.Column="2" Text="{Binding BrandStep3}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </Grid>
+
+              <Border Classes="callout" IsVisible="{Binding HasBrandExtraTip}">
+                <TextBlock Classes="small" Foreground="{DynamicResource TextBrush}" Text="{Binding BrandExtraTip}" TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Classes="small" TextWrapping="Wrap"
+                     Text="{l:T 'Other brand (Motorola, Sony, Nokia, Nothing, etc.)? Open Settings, search for “Build number” (or “Version”), and tap it 7 times.'}" />
+        </StackPanel>
+
+        <!-- Step 2: Turn on Wireless or USB debugging -->
+        <StackPanel IsVisible="{Binding IsStep2}" Spacing="10">
+          <TextBlock Classes="heading" FontSize="17" Text="{l:T 'Step 2: Turn on Wireless or USB debugging'}" />
+
+          <Border Classes="card" Padding="14">
+            <StackPanel Spacing="7">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="heading" Text="{l:T 'Wireless debugging'}" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="tagpill">
+                  <TextBlock Text="{l:T 'Recommended · Android 11+'}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LinkBrush}" />
+                </Border>
+              </Grid>
+              <TextBlock Classes="small" TextWrapping="Wrap"
+                         Text="{l:T 'Inside Developer options, switch on Wireless debugging while on the same Wi-Fi network as this PC, and tick “Always allow on this network”. For first-time pairing, tap Wireless debugging › Pair device with pairing code.'}" />
+              <TextBlock Classes="small" TextWrapping="Wrap"
+                         Text="{l:T 'Android 10 or older: Wireless pairing codes were added in Android 11. Connect via USB first, then right-click the device › Device utilities › Switch to Wi-Fi (stays active until the device restarts).'}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="card" Padding="14">
+            <StackPanel Spacing="7">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="heading" Text="{l:T 'USB debugging'}" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="tagpill">
+                  <TextBlock Text="{l:T 'All Android versions (8–16+)'}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LinkBrush}" />
+                </Border>
+              </Grid>
+              <TextBlock Classes="small" TextWrapping="Wrap"
+                         Text="{l:T 'Switch on USB debugging in Developer options, plug in a USB data cable, unlock the phone and tap Allow (“Always allow from this computer”).'}" />
+              <TextBlock Classes="small" TextWrapping="Wrap"
+                         Text="{l:T 'Not showing up over USB? Open the phone’s USB notification and change Charging only to File transfer (MTP).'}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="callout">
+            <TextBlock Classes="small" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"
+                       Text="{l:T 'Xiaomi &amp; OPPO / OnePlus input note: On Xiaomi enable “USB debugging (Security settings)”, and on OPPO/OnePlus/Realme enable “Disable permission monitoring” in Developer options so clicks and installs work.'}" />
+          </Border>
+        </StackPanel>
+
+        <!-- Step 3: Ready to connect -->
+        <StackPanel IsVisible="{Binding IsStep3}" Spacing="12">
+          <TextBlock Classes="heading" FontSize="17" Text="{l:T 'You’re ready to connect'}" />
+
+          <Border Classes="card" Padding="14">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="small" Text="{l:T 'Live device check'}" />
+              <TextBlock Text="{Binding DetectedDeviceText}" Foreground="{Binding DetectedDeviceBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+
+          <Grid ColumnDefinitions="*,12,*">
+            <Border Classes="card" Padding="16">
+              <DockPanel>
+                <Button DockPanel.Dock="Bottom" Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Margin="0,12,0,0" Content="{l:T 'Pair with a code…'}" Command="{Binding OpenPairCommand}" IsEnabled="{Binding CanPair}" />
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="heading" Text="{l:T 'Connect over Wi-Fi (Android 11+)'}" TextWrapping="Wrap" />
+                  <TextBlock Classes="small" TextWrapping="Wrap"
+                             Text="{l:T 'Tap Wireless debugging › Pair device with pairing code on your phone, then click below and enter the 6-digit code.'}" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Classes="card" Padding="16">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="heading" Text="{l:T 'Connect with USB cable'}" TextWrapping="Wrap" />
+                <TextBlock Classes="small" TextWrapping="Wrap"
+                           Text="{l:T 'Plug in your device with USB debugging turned on and tap Allow on its screen. It will show up in Devices right away.'}" />
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Border Classes="card" Padding="14">
+            <StackPanel Spacing="3">
+              <TextBlock Text="{l:T 'Reopen this guide anytime'}" FontWeight="SemiBold" />
+              <TextBlock Classes="small" TextWrapping="Wrap"
+                         Text="{l:T 'Click the ? button in the top bar, open + Add device, or go to Settings › About &amp; support.'}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+      </Panel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
