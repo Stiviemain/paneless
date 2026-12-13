@@ -6,35 +6,56 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
+
+      - name: Build Android helper from source (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash ./tools/android-helper/build.sh
+
+      - name: Build Android helper from source (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./tools/android-helper/build.ps1
 
       - name: Build (warnings are errors)
         run: dotnet build Paneless.slnx -c Release -warnaserror
 
+      - name: NuGet vulnerability audit
+        shell: pwsh
+        run: |
+          $vuln = dotnet list Paneless.slnx package --vulnerable --include-transitive 2>&1 | Out-String
+          Write-Output $vuln
+          if ($LASTEXITCODE -ne 0) { throw "dotnet list package --vulnerable failed (exit $LASTEXITCODE)." }
+          if ($vuln -match 'has the following vulnerable packages') { throw 'Vulnerable NuGet packages detected.' }
+
+      - name: Run xUnit tests
+        run: dotnet test tests/Paneless.Tests -c Release --no-build --logger "console;verbosity=normal"
+
       - name: Tests that need no device
         shell: pwsh
         run: |
-          $out = dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --groups | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --scripts-parse | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --automation | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --translations | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --assistants | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --remote-apps | Out-String
-          $out += dotnet run --project tests/Paneless.Smoke -c Release --no-build -- --helper | Out-String
-          Write-Output $out
-          if ($out -match 'FAIL') { throw 'A test failed.' }
+          $flags = @('--groups', '--scripts-parse', '--automation', '--translations', '--assistants', '--remote-apps', '--helper')
+          foreach ($flag in $flags) {
+            $out = dotnet run --project tests/Paneless.Smoke -c Release --no-build -- $flag 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -ne 0) { throw "Smoke test $flag failed with exit code $code." }
+            if ($out -match '(?m)\bFAIL\b') { throw "Smoke test $flag reported FAIL." }
+          }

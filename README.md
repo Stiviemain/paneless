@@ -67,7 +67,7 @@ Run any Android app in its own resizable desktop window—or directly as a [brow
 
 - **Virtual display isolation:** leaves the phone's own screen untouched (right-click inside the window goes back).
 - **Native taskbar identity & shortcuts:** windows and pinned shortcuts carry the app's real icon (shortcuts add a tiny Paneless corner badge) and wake Paneless on demand even if the IP changed.
-- **Desktop window or browser tab:** choose **Open with** (`Desktop window` or `Browser tab`) per app and optionally forward **Audio** (`Play on this PC`, Android 11+).
+- **Desktop window or browser tab:** choose **Open with** (`Native window` or `Browser tab`) per app and optionally forward **Audio** (`Play on device` or `Play on this PC`, Android 11+).
 - **Remembers size, shape & live scale:** switch between Phone, Tablet, or Custom window shapes and **UI scale** (`65 %`–`150 %`) live while the app is open.
 - **PC keyboard & auto-unlock:** suppresses Android's on-screen keyboard by default and unlocks automatically when a PIN is saved.
 - **Stays live while locked:** keeps virtual app windows active after the physical screen turns off (*Keep app windows on when locked*, on by default).
@@ -106,7 +106,7 @@ Stream any device mirror, second screen, or Remote app directly into a **browser
 
 <p align="center"><img src="docs/images/rdm-integration.png" width="760" alt="Paneless device mirror and Remote app embedded as tabs in Devolutions Remote Desktop Manager"></p>
 
-- **Local WebCodecs browser tabs:** stream mirrors, second screens, and Remote apps with hardware-accelerated H.264 video, Opus audio, mouse/touch/keyboard input, and automatic reconnect via a strictly localhost (`127.0.0.1`) server. Runs only on demand by default, or stays ready in **Settings › Connecting & battery › Browser tabs** so saved bookmarks work anytime alongside the built-in **Browser Hub** (`/`).
+- **Local WebCodecs browser tabs:** stream mirrors, second screens, and Remote apps with hardware-accelerated H.264 video, Opus audio, mouse/touch/keyboard input, and automatic reconnect via a strictly localhost (`127.0.0.1`) server. Runs only on demand by default, or stays ready in **Settings › Mirroring & quality › Browser tabs** so saved bookmarks work anytime alongside the built-in **Browser Hub** (`/`).
 - **Browser bookmarks export (`.html`):** click **Export connections…** on any device, group, or Remote app page to generate a standard Netscape HTML bookmark file with folders and icons ready to import into Chrome, Edge, Brave, Vivaldi, or Firefox's bookmarks bar.
 - **Devolutions RDM (`.rdm`, Windows):** export devices, groups, or Remote apps via **Export connections…** (`Remote Desktop Manager`) to embed live sessions as native RDM tabs with a compact inline mirror toolbar, group folders, app icons, and duplicate-free updates on re-import.
 
@@ -184,7 +184,7 @@ Some phones (e.g. Pixels) stop the camera stream on rotation. Paneless automatic
 <details>
 <summary><b>Where are the logs?</b></summary>
 
-`%TEMP%\paneless` on Windows (or `/tmp/paneless` on Linux): per-mirror logs, `on-connect.log`, `assistant-activity.log`, and `errors.log`. Check for sensitive details before attaching to bug reports.
+`%TEMP%\paneless` on Windows (or `~/.local/state/paneless/logs` on Linux): per-mirror logs, `on-connect.log`, `assistant-activity.log`, and `errors.log`. Check for sensitive details before attaching to bug reports.
 
 </details>
 

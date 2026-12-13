@@ -82,7 +82,7 @@ Configuration lives in `%LOCALAPPDATA%\Paneless` on Windows (or `$XDG_CONFIG_HOM
 - `remote-apps.json`, and the apps' icons in `remote-apps\`
 - `unlock-codes.json` (encrypted with Windows DPAPI on Windows, or Secret Service / `secret-tool` on Linux)
 
-Screenshots and recordings go to `Documents\Paneless` (`~/Documents/Paneless`). Auto-downloaded device photos and screenshots go to `Documents\Paneless\Media\<Device>`. Logs, including what AI assistants did (`assistant-activity.log`), `on-connect.log`, `errors.log`, and per-mirror logs, are in `%TEMP%\paneless` on Windows (`/tmp/paneless` on Linux).
+Screenshots and recordings go to `Documents\Paneless` (`~/Documents/Paneless`). Auto-downloaded device photos and screenshots go to `Documents\Paneless\Media\<Device>`. Logs, including what AI assistants did (`assistant-activity.log`), `on-connect.log`, `errors.log`, and per-mirror logs, are in `%TEMP%\paneless` on Windows (`~/.local/state/paneless/logs` on Linux).
 
 ---
 
@@ -119,11 +119,11 @@ Screenshots and recordings go to `Documents\Paneless` (`~/Documents/Paneless`). 
 
 Zero Android app installed:
 
-- **Files & photos browser:** an Explorer-style dual-pane file manager with a Quick access sidebar (Downloads, Pictures, Screenshots, Camera, Documents, Movies, Music, Recordings), live internal storage meter, clickable breadcrumbs + `Ctrl+L` path bar, Details and Grid views, column sorting, live folder filter (`Ctrl+F`), and hidden-files toggle. Select multiple items to **Cut**, **Copy**, **Paste**, **Rename** (`F2`), create folders (`Ctrl+Shift+N`), drag and drop onto the window or directly into folders, recursively upload or download entire folders, and monitor a live determinate transfer progress bar with MB/s speed and **Cancel**—plus EXIF-aware thumbnails and optional auto-download of new photos and screenshots straight into `Documents\Paneless\Media\<Device>`.
-- **Always-on clipboard sync** *(opt-in per device or group)*: instant two-way text clipboard sync between Windows and Android without mirroring open.
+- **Files & photos browser:** an Explorer-style dual-pane file manager with a Quick access sidebar (Camera, Screenshots, Downloads, Pictures, Documents, Music, Movies), live internal storage meter, clickable breadcrumbs + `Ctrl+L` path bar, Details and Grid views, column sorting, live folder filter (`Ctrl+F`), and hidden-files toggle. Select multiple items to **Cut**, **Copy**, **Paste**, **Rename** (`F2`), create folders (`Ctrl+Shift+N`), drag and drop onto the window or directly into folders, recursively upload or download entire folders, and monitor a live determinate transfer progress bar with MB/s speed and **Cancel**—plus EXIF-aware thumbnails and optional auto-download of new photos and screenshots straight into `Documents\Paneless\Media\<Device>`.
+- **Always-on clipboard sync** *(opt-in per device or group)*: instant two-way text clipboard sync between your PC and Android without mirroring open.
 - **Quick controls & media:** toggle Dark mode, Do Not Disturb, Auto-rotate, Auto-brightness, Wi-Fi and Bluetooth, adjust live brightness and volume sliders, and control Now Playing media.
 - **Locate device:** blink the flashlight, vibrate and chime a misplaced device from the Devices or Wall menu.
-- **Opt-in 2FA / OTP auto-copy:** copies incoming verification codes from Android notifications straight to your Windows clipboard (EN, DE, FR).
+- **Opt-in 2FA / OTP auto-copy:** copies incoming verification codes from Android notifications straight to your clipboard (EN, DE, FR).
 
 <p align="center"><img src="images/files.png" width="490" alt="Files and photos browser">&nbsp;&nbsp;<img src="images/controls.png" width="260" alt="Quick controls and media"></p>
 
@@ -145,7 +145,7 @@ Zero Android app installed:
 
 - **Recipes:** a list of apps, files, scripts, commands and a restart that sets up a new or reset device in one go. Run one on the selected devices or a group, with progress per device.
 - **Scheduled tasks:** run a script, a recipe, a restart or a command daily, weekly or every few hours, e.g. restart the lobby tablets every night.
-- **Alerts:** a Windows notification when a battery runs low, storage gets full, a device gets hot, drops off the network, or an app crashes. Each alert fires once, not every minute.
+- **Alerts:** a desktop notification when a battery runs low, storage gets full, a device gets hot, drops off the network, or an app crashes. Each alert fires once, not every minute.
 
 <p align="center"><img src="images/automation.png" width="760" alt="Automation page with a provisioning recipe"></p>
 
@@ -160,14 +160,14 @@ Zero Android app installed:
 
 ### Around the app
 
-- Notification-area icon, optional start with Windows, and keyboard navigation (`Ctrl+1`–`Ctrl+7` for pages, `Ctrl+,` for Settings).
+- Notification-area icon, optional start on sign-in, and keyboard navigation (`Ctrl+1`–`Ctrl+7` for pages, `Ctrl+,` for Settings).
 - A global shortcut per device (e.g. `Ctrl+Alt+P`).
 - **Battery-friendly in the background:** slows and pauses battery polling when minimized, shuts down its idle device helper automatically, and disconnects idle Wi-Fi devices after 5 minutes in the tray so phones stay in Android Deep Doze (reconnecting automatically when you open Paneless or launch a shortcut).
 - **Settings backup & factory reset:** export and import your configuration (optionally including saved devices, groups, profiles and remote apps — unlock codes are never exported) or reset to defaults in **Settings**.
 - **Automatic updates** from GitHub Releases: downloaded in the background and installed when you close Paneless. Can be turned off.
 - **Share scripts:** export one or all of your scripts as a file or to the clipboard; import from a file, the clipboard or a link (e.g. a GitHub Gist). Imported scripts are shown before they're added and ask before running.
 - **Light and dark mode**, following the system theme by default and switching live in Settings.
-- **English, German and French**, following Windows' language or chosen in Settings.
+- **English, German and French**, following your system language or chosen in Settings.
 
 ---
 
@@ -184,7 +184,7 @@ Use Android apps like programs on your PC, the way Windows' RemoteApp works over
 - **One window per app.** It runs on a separate virtual screen of the device, so the device's own screen is left alone (and can stay off). Right-click in the window goes back.
 - **Looks like the app:** the window and its taskbar button have the app's name and icon. Pin it to the taskbar like any program.
 - **Shortcuts & launch HUD:** use the app's icon with a small Paneless logo in the corner (`.lnk` on Windows, `.desktop` on Linux), so you can tell where they come from. They start Paneless by itself (with a compact floating status pill while connecting and unlocking), poll faster on cold start, and keep working when the device's IP address changes or Paneless updates.
-- **Desktop window or browser tab + PC audio:** set **Open with** (`Desktop window` or `Browser tab`) per app and toggle **Audio** (`Play on this PC`, Android 11+) live while the app is open.
+- **Desktop window or browser tab + PC audio:** set **Open with** (`Native window` or `Browser tab`) per app and toggle **Audio** (`Play on device` or `Play on this PC`, Android 11+) live while the app is open.
 - **Remembers its window:** size and place, per app (fitted automatically to your monitor's work area on first open). Choose a phone or tablet shape, or your own size — **Window shape** and **UI scale** (`65 %`–`150 %`) apply live while the app is open.
 - **PC keyboard only:** Android's on-screen keyboard stays out of the window (can be switched off per app).
 - The device is unlocked first if you saved its PIN.
@@ -203,9 +203,9 @@ Open your Android mirrors, second screens, and Remote apps directly as browser t
 1. Open any target directly:
    - **Device mirror / second screen:** right-click (or `⋯` menu) › **Displays & camera › Mirror in browser** or **Second screen in browser**.
    - **Remote apps:** click **Open in browser** (or set **Open with** to **Browser tab** to make it the default).
-   - **Browser Hub (`/`):** visit `http://127.0.0.1:47831/` or click **Settings › Connecting & battery › Open browser hub** for a launcher list of all connected devices and Remote apps.
+   - **Browser Hub (`/`):** visit `http://127.0.0.1:47831/` or click **Settings › Mirroring & quality › Open browser hub** for a launcher list of all connected devices and Remote apps.
 2. **Export as browser bookmarks (`.html`):** click **Export connections…** on any device, selection, group, or Remote apps page, select **Browser bookmarks (Chrome, Edge, Firefox, …)**, pick a folder name, and save the `.html` file. Import it via your browser's Bookmark Manager (`Ctrl+Shift+O`) with group folders and favicons intact.
-3. **Background readiness:** by default, Paneless starts the local loopback WebCodecs server (`127.0.0.1`) only when a browser tab is opened and shuts it down when idle. Turn on **Settings › Connecting & battery › Keep local browser server ready for bookmarks** (and configure the local port if needed) so saved bookmarks work anytime Paneless is running.
+3. **Background readiness:** by default, Paneless starts the local loopback WebCodecs server (`127.0.0.1`) only when a browser tab is opened and shuts it down when idle. Turn on **Settings › Mirroring & quality › Keep local browser server ready for bookmarks** (and configure the local port if needed) so saved bookmarks work anytime Paneless is running.
 
 ### Devolutions Remote Desktop Manager (RDM)
 

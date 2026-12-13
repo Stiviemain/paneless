@@ -1,8 +1,8 @@
 # Third-party notices
 
-Paneless itself is licensed under the [MIT License](LICENSE). The Windows installer and portable zip also contain the following third-party software, each under its own license.
+Paneless itself is licensed under the [MIT License](LICENSE). The Windows releases (installer and portable zip) and Linux releases (AppImage and `.tar.gz`) also contain or bundle third-party software, each under its own license.
 
-## Bundled with the installer (`scrcpy\` folder)
+## Bundled with the Windows installer and portable zip (`scrcpy\` folder)
 
 These files come unchanged from the official scrcpy Windows release ([scrcpy-win64 v5.0.1](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1)). The build checks the download against a pinned SHA-256.
 
@@ -14,7 +14,11 @@ These files come unchanged from the official scrcpy Windows release ([scrcpy-win
 | SDL 3 | `SDL3.dll` | zlib License | https://github.com/libsdl-org/SDL |
 | libusb | `libusb-1.0.dll` | GNU LGPL 2.1 or later | https://github.com/libusb/libusb |
 
-The LGPL libraries are dynamically linked by scrcpy and can be replaced with compatible builds. Their source code is available at the links above, and is also available on request through this project's issue tracker.
+## Bundled with the Linux AppImage and `.tar.gz`
+
+Linux releases bundle a static `scrcpy` build (with `scrcpy-server` and statically linked FFmpeg/SDL/libusb dependencies from upstream source) and `adb` from Android SDK Platform-Tools, plus standard X11/Skia native libraries required by Avalonia. System tools (`notify-send`, `wl-clipboard`/`xclip`, `secret-tool`) are invoked from the host system when installed.
+
+The LGPL libraries dynamically linked on Windows are replaceable with compatible builds. Their source code is available at the links above, and is also available on request through this project's issue tracker.
 
 ## Libraries in Paneless (NuGet packages)
 

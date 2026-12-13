@@ -34,7 +34,7 @@ jobs:
 
       - name: Submit to WinGet
         if: steps.check.outputs.has_token == 'true'
-        uses: vedantmgoyal9/winget-releaser@v2
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: Stiviemain.Paneless
           installers-regex: 'Setup\.exe$'

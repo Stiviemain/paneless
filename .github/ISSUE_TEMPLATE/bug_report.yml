@@ -15,10 +15,13 @@ body:
     validations:
       required: true
   - type: input
-    id: windows
+    id: os
     attributes:
-      label: Windows version
-      placeholder: Windows 11 24H2
+      label: Operating system
+      description: Windows version or Linux distro / package type (Setup.exe, Portable zip, AppImage, tar.gz)
+      placeholder: Windows 11 24H2 / Ubuntu 24.04 (AppImage)
+    validations:
+      required: true
   - type: input
     id: device
     attributes:
@@ -44,5 +47,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: From %TEMP%\paneless (the mirror window's log, errors.log, on-connect.log or assistant-activity.log).
+      description: From %TEMP%\paneless on Windows or ~/.local/state/paneless/logs on Linux (the mirror window's log, errors.log, on-connect.log or assistant-activity.log).
       render: text

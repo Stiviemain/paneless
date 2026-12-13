@@ -2,6 +2,23 @@
 
 All notable changes to Paneless. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+**Microsoft Store (MSIX) packaging**
+- Added MSIX packaging (`build-msix.ps1`, `tools/make-msix-assets.ps1`, `packaging/msix/AppxManifest.template.xml` with `runFullTrust`, `paneless.exe` execution alias, `--tray` startup task, and EN/DE/FR resources), Store visual assets, `PRIVACY.md`, and `docs/MICROSOFT-STORE.md`.
+- Added Store-aware runtime detection (`AppPaths.IsWindowsPackaged`): disables Velopack self-updates and routes autostart to Windows Startup Apps settings when packaged.
+
+**Security & reliability hardening**
+- Hardened the on-device `paneless-helper` daemon with per-session 256-bit `--auth-stdin` authentication, peer-UID verification (`getPeerCredentials().getUid()`), an accept-timeout watchdog, and parent-stdin disconnect cleanup.
+- Hardened `BrowserBridgeServer` with strict `Host`/`Origin` validation, script-nonce CSP headers, security response headers, and per-session token verification.
+- Hardened MCP assistant tools with per-tool 15-minute grants, no blanket grants for destructive or filesystem tools, clipboard/OTP log redaction, and sensitive local path blocks.
+- Added HTTPS-only custom update source validation, `JsonFile` `.corrupt-*` backups on parse failures, separated `ProcessRunner` stdout/stderr streams, `0700` private Unix directories, and full vault cleanup in `UnlockService.RemoveAllCodesAsync`.
+
+**Testing, refactoring & CI**
+- Added the `tests/Paneless.Tests` xUnit suite covering Core reliability, Core security, `BrowserBridgeServer`, and Store packaging.
+- Migrated Windows shortcut COM calls in `ShellLinks.cs` to `[GeneratedComInterface]`, split large files into focused partials (`MainViewModel`, `FilesViewModel`, `MainWindow`, `BrowserBridgeServer`), and added `AutomationProperties.Name` accessibility labels.
+- Added GitHub Actions CodeQL analysis (`codeql.yml`), CI helper builds from source (`build.sh` / `build.ps1`), and NuGet vulnerability audits.
+
 ## 1.0.0-beta.8 (2026-12-01)
 
 Stream any Android device, second screen, or Remote app straight into a Chrome/Edge/Brave/Firefox tab, run Paneless natively on Linux (`x86_64`), browse devices in a completely rebuilt Explorer-style Files & photos manager with folder transfers and live progress, recover seamlessly from Wi-Fi drops, and get started faster with an interactive brand-specific Setup guide.

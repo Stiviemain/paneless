@@ -6,10 +6,10 @@ Thanks for wanting to help! Bug reports, ideas and pull requests are all welcome
 
 Open an issue with the **Bug report** form. The most useful reports include:
 
-- the Paneless version (window title) and Windows version;
+- the Paneless version (window title) and OS version (Windows or Linux distro / AppImage vs tarball);
 - the device model and Android version;
 - what you did, what you expected, and what happened;
-- the relevant log from `%TEMP%\paneless`: one per mirror window, plus `errors.log` and `on-connect.log`.
+- the relevant log from `%TEMP%\paneless` on Windows or `~/.local/state/paneless/logs` on Linux: one per mirror window, plus `errors.log` and `on-connect.log`.
 
 **Check logs before posting them.** They can contain device names, IP addresses and serial numbers. Never post unlock codes or anything from `unlock-codes.json`.
 
@@ -25,8 +25,10 @@ Open an issue with the **Feature request** form. Describe the situation you're i
 2. Fork, then create a branch from `main`.
 3. Keep changes focused. Follow the existing style (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#style)).
 4. Check your change:
-   - `dotnet build -c Release -warnaserror` with no warnings;
-   - the smoke tests that need no device: `--groups`, `--scripts-parse`, `--automation`, `--translations` and `--assistants` (`dotnet run --project tests/Paneless.Smoke -- --groups`);
+   - if you touched `tools/android-helper/`: rebuild `src/Paneless.Core/Assets/paneless-helper.jar` (`./tools/android-helper/build.ps1` on Windows or `bash ./tools/android-helper/build.sh` on Linux);
+   - `dotnet build Paneless.slnx -c Release -warnaserror` with no warnings;
+   - the offline xUnit test suite: `dotnet test tests/Paneless.Tests -c Release`;
+   - all 7 smoke tests that need no device: `--groups`, `--scripts-parse`, `--automation`, `--translations`, `--assistants`, `--remote-apps`, and `--helper` (`dotnet run --project tests/Paneless.Smoke -c Release -- --groups`);
    - for UI changes, a `--demo --snapshot` of the affected window;
    - if you have a device, the device tests that apply.
 5. Add a line to the top section of `CHANGELOG.md`.

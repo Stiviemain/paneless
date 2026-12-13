@@ -7,22 +7,41 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 jobs:
   build-windows:
+    permissions:
+      contents: read
     runs-on: windows-latest
     outputs:
       version: ${{ steps.collect.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
+
+      - name: Build Android helper from source
+        shell: pwsh
+        run: ./tools/android-helper/build.ps1
+
+      - name: Verify build, xUnit tests, and offline smoke tests
+        shell: pwsh
+        run: |
+          dotnet build Paneless.slnx -c Release -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)." }
+          dotnet test tests/Paneless.Tests -c Release --no-build --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "xUnit tests failed (exit $LASTEXITCODE)." }
+          $flags = @('--groups', '--scripts-parse', '--automation', '--translations', '--assistants', '--remote-apps', '--helper')
+          foreach ($flag in $flags) {
+            $out = dotnet run --project tests/Paneless.Smoke -c Release --no-build -- $flag 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -ne 0) { throw "Smoke test $flag failed (exit $code)." }
+            if ($out -match '(?m)\bFAIL\b') { throw "Smoke test $flag reported FAIL." }
+          }
 
       - name: Build Windows installer
         shell: powershell
@@ -31,9 +50,12 @@ jobs:
       - name: Stage Windows artifacts
         id: collect
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           $version = ([xml](Get-Content -Raw src/Paneless.App/Paneless.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          if ("v$version" -ne "${{ github.ref_name }}" -and "${{ github.event_name }}" -eq 'push') { throw "Tag ${{ github.ref_name }} doesn't match <Version> $version" }
+          if ("v$version" -ne $env:TAG -and $env:EVENT_NAME -eq 'push') { throw "Tag $($env:TAG) doesn't match <Version> $version" }
           New-Item -ItemType Directory dist-win | Out-Null
           Copy-Item releases/PanelessApp-win-Setup.exe "dist-win/Paneless-$version-Setup.exe"
           Copy-Item releases/PanelessApp-win-Portable.zip "dist-win/Paneless-$version-Portable.zip"
@@ -43,21 +65,43 @@ jobs:
           if (Test-Path releases/RELEASES) { Copy-Item releases/RELEASES dist-win/ }
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: dist-win
           path: dist-win/*
 
   build-linux:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.collect.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
+
+      - name: Build Android helper from source
+        shell: bash
+        run: bash ./tools/android-helper/build.sh
+
+      - name: Verify build, xUnit tests, and offline smoke tests
+        shell: pwsh
+        run: |
+          dotnet build Paneless.slnx -c Release -warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "Build failed (exit $LASTEXITCODE)." }
+          dotnet test tests/Paneless.Tests -c Release --no-build --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { throw "xUnit tests failed (exit $LASTEXITCODE)." }
+          $flags = @('--groups', '--scripts-parse', '--automation', '--translations', '--assistants', '--remote-apps', '--helper')
+          foreach ($flag in $flags) {
+            $out = dotnet run --project tests/Paneless.Smoke -c Release --no-build -- $flag 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -ne 0) { throw "Smoke test $flag failed (exit $code)." }
+            if ($out -match '(?m)\bFAIL\b') { throw "Smoke test $flag reported FAIL." }
+          }
 
       - name: Build Linux AppImage and tarball
         run: bash ./build-linux.sh
@@ -65,9 +109,12 @@ jobs:
       - name: Stage Linux artifacts
         id: collect
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           $version = ([xml](Get-Content -Raw src/Paneless.App/Paneless.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          if ("v$version" -ne "${{ github.ref_name }}" -and "${{ github.event_name }}" -eq 'push') { throw "Tag ${{ github.ref_name }} doesn't match <Version> $version" }
+          if ("v$version" -ne $env:TAG -and $env:EVENT_NAME -eq 'push') { throw "Tag $($env:TAG) doesn't match <Version> $version" }
           New-Item -ItemType Directory dist-linux | Out-Null
           Copy-Item releases/PanelessApp.AppImage "dist-linux/Paneless-$version-linux-x64.AppImage"
           Copy-Item "releases/Paneless-$version-linux-x64.tar.gz" dist-linux/
@@ -77,23 +124,27 @@ jobs:
           if (Test-Path releases/RELEASES-linux) { Copy-Item releases/RELEASES-linux dist-linux/ }
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: dist-linux
           path: dist-linux/*
 
   publish:
     needs: [build-windows, build-linux]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: dist-win
           path: staged/win
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: dist-linux
           path: staged/linux
@@ -101,8 +152,13 @@ jobs:
       - name: Combine artifacts, verify uniqueness, and compute checksums
         id: files
         shell: pwsh
+        env:
+          WIN_VERSION: ${{ needs.build-windows.outputs.version }}
+          LINUX_VERSION: ${{ needs.build-linux.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          $version = "${{ needs.build-windows.outputs.version }}"
+          $version = $env:WIN_VERSION
+          if ($env:LINUX_VERSION -ne $version) { throw "Version mismatch between Windows ($version) and Linux ($($env:LINUX_VERSION))" }
           New-Item -ItemType Directory dist | Out-Null
           foreach ($src in (Get-ChildItem staged/win), (Get-ChildItem staged/linux)) {
             foreach ($f in $src) {
@@ -122,7 +178,7 @@ jobs:
           $portName  = "Paneless-$version-Portable.zip"
           $appImgName = "Paneless-$version-linux-x64.AppImage"
           $tarName    = "Paneless-$version-linux-x64.tar.gz"
-          $runUrl = "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          $runUrl = $env:RUN_URL
 
           # Release notes: this version's section of CHANGELOG.md
           $log = Get-Content -Raw CHANGELOG.md
@@ -140,20 +196,24 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             dist/Paneless-*-Setup.exe
             dist/Paneless-*-Portable.zip
             dist/Paneless-*-linux-x64.AppImage
             dist/Paneless-*-linux-x64.tar.gz
+            dist/*.nupkg
+            dist/releases.*.json
+            dist/SHA256SUMS.txt
 
       - name: Draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.files.outputs.version }}
         run: |
-          $v = "${{ steps.files.outputs.version }}"
+          $v = $env:VERSION
           $extra = @()
           if ($v -match '-') { $extra += '--prerelease' }   # e.g. 1.0.0-beta.1
           gh release create "v$v" (Get-ChildItem dist).FullName --draft @extra --title "Paneless $v" --notes-file notes.md
