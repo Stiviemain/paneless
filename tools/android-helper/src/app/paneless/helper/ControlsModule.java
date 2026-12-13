@@ -13,9 +13,12 @@ import android.view.accessibility.AccessibilityEvent;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -163,10 +166,24 @@ public final class ControlsModule {
         JSONObject res = new JSONObject();
         boolean playing = false;
         String title = "", artist = "", album = "", pkg = "";
-        String curPkg = "";
+
+        String curPkg = "", curTitle = "", curArtist = "", curAlbum = "";
+        boolean curPlaying = false;
         for (String raw : out.split("\n")) {
             String line = raw.trim();
             if (line.contains("package=")) {
+                if (curPlaying ? (!playing || (title.isEmpty() && !curTitle.isEmpty()))
+                        : (!playing && title.isEmpty() && !curTitle.isEmpty())) {
+                    playing = curPlaying;
+                    title = curTitle;
+                    artist = curArtist;
+                    album = curAlbum;
+                    pkg = curPkg;
+                }
+                curPlaying = false;
+                curTitle = "";
+                curArtist = "";
+                curAlbum = "";
                 int idx = line.indexOf("package=");
                 String rest = line.substring(idx + 8);
                 int end = rest.indexOf(' ');
@@ -175,23 +192,27 @@ public final class ControlsModule {
             Matcher sm = MEDIA_STATE.matcher(line);
             if (sm.find()) {
                 int st = Integer.parseInt(sm.group(1));
-                if (st == 3 /* STATE_PLAYING */) {
-                    playing = true;
-                    pkg = curPkg;
-                }
+                curPlaying = (st == 3 /* STATE_PLAYING */);
             }
             Matcher dm = MEDIA_DESC.matcher(line);
             if (dm.find()) {
                 String t = dm.group(1).trim();
                 String a = dm.group(2).trim();
                 String al = dm.group(3).trim();
-                if (!t.equals("null") && !t.isEmpty() && (title.isEmpty() || playing)) {
-                    title = t;
-                    artist = a.equals("null") ? "" : a;
-                    album = al.equals("null") ? "" : al;
-                    if (pkg.isEmpty()) pkg = curPkg;
+                if (!t.equals("null") && !t.isEmpty()) {
+                    curTitle = t;
+                    curArtist = a.equals("null") ? "" : a;
+                    curAlbum = al.equals("null") ? "" : al;
                 }
             }
+        }
+        if (curPlaying ? (!playing || (title.isEmpty() && !curTitle.isEmpty()))
+                : (!playing && title.isEmpty() && !curTitle.isEmpty())) {
+            playing = curPlaying;
+            title = curTitle;
+            artist = curArtist;
+            album = curAlbum;
+            pkg = curPkg;
         }
         res.put("playing", playing);
         res.put("title", title);
@@ -246,7 +267,12 @@ public final class ControlsModule {
 
         Parcelable p = event.getParcelableData();
         if (p instanceof Notification) {
-            Bundle extras = ((Notification) p).extras;
+            Notification notif = (Notification) p;
+            if (notif.visibility == Notification.VISIBILITY_SECRET
+                    || (notif.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                return;
+            }
+            Bundle extras = notif.extras;
             if (extras != null) {
                 CharSequence t = extras.getCharSequence(Notification.EXTRA_TITLE);
                 CharSequence b = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
@@ -271,12 +297,11 @@ public final class ControlsModule {
 
         String combined = (title + " " + text).trim();
         String otp = extractOtp(combined);
+        if (otp == null) return;
         try {
             JSONObject ev = new JSONObject();
             ev.put("package", pkg);
-            ev.put("title", title.length() > 160 ? title.substring(0, 160) : title);
-            ev.put("text", text.length() > 300 ? text.substring(0, 300) : text);
-            if (otp != null) ev.put("otp", otp);
+            ev.put("otp", otp);
             server.sendEvent("notification", ev);
         } catch (Throwable ignored) { }
     }
@@ -288,10 +313,29 @@ public final class ControlsModule {
         return m.find() ? m.group(1) : null;
     }
 
+    private static final int MAX_CMD_OUTPUT_BYTES = 256 * 1024;
+
     private static String runCmd(String... args) throws Exception {
         Process p = new ProcessBuilder(args).redirectErrorStream(true).start();
-        byte[] out = p.getInputStream().readAllBytes();
-        p.waitFor();
-        return new String(out, StandardCharsets.UTF_8);
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            try (InputStream in = p.getInputStream()) {
+                int n;
+                while ((n = in.read(chunk)) >= 0) {
+                    if (buf.size() < MAX_CMD_OUTPUT_BYTES) {
+                        int take = Math.min(n, MAX_CMD_OUTPUT_BYTES - buf.size());
+                        buf.write(chunk, 0, take);
+                    }
+                }
+            }
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                throw new Exception("Command timed out");
+            }
+            return buf.toString(StandardCharsets.UTF_8.name());
+        } finally {
+            if (p.isAlive()) p.destroyForcibly();
+        }
     }
 }

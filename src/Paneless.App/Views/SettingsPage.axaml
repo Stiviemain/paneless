@@ -114,15 +114,22 @@
                 <TextBlock Classes="heading" Text="{l:T 'Start-up and notification area'}" />
                 <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding AutostartSupported}">
                   <TextBlock Text="{Binding StartWithSystemLabel}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
-                  <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding StartWithSystem}" />
+                  <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding StartWithSystem}" AutomationProperties.Name="{Binding StartWithSystemLabel}" />
                 </Grid>
-                <Border Classes="rowsep" IsVisible="{Binding AutostartSupported}" />
+                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsStoreBuild}">
+                  <StackPanel Spacing="2" Margin="0,0,16,0">
+                    <TextBlock Text="{l:T 'Start Paneless with Windows'}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Classes="small" TextWrapping="Wrap" Text="{l:T 'Startup is managed in Windows Settings for Microsoft Store apps.'}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" VerticalAlignment="Center" Content="{l:T 'Open Windows Startup settings'}" Command="{Binding OpenStartupSettingsCommand}" />
+                </Grid>
+                <Border Classes="rowsep" IsVisible="{Binding ShowAutostartSeparator}" />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Spacing="2" Margin="0,0,16,0">
                     <TextBlock Text="{l:T 'Keep running in the notification area when the window is closed'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding CloseToTrayHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding CloseToTray}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding CloseToTray}" AutomationProperties.Name="{l:T 'Keep running in the notification area when the window is closed'}" />
                 </Grid>
               </StackPanel>
             </Border>
@@ -138,7 +145,7 @@
                     <TextBlock Text="{l:T 'Keep device screen off'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding ScreenOffHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding ScreenOff}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding ScreenOff}" AutomationProperties.Name="{l:T 'Keep device screen off'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding KeepAwakeEnabled}">
@@ -146,7 +153,7 @@
                     <TextBlock Text="{l:T 'Keep awake'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding KeepAwakeHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding KeepAwake}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding KeepAwake}" AutomationProperties.Name="{l:T 'Keep awake'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
@@ -154,7 +161,7 @@
                     <TextBlock Text="{l:T 'Lock device when mirror closes'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding LockOnCloseHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding LockOnClose}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding LockOnClose}" AutomationProperties.Name="{l:T 'Lock device when mirror closes'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
@@ -162,17 +169,17 @@
                     <TextBlock Text="{l:T 'Keep app windows on when locked'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding KeepScreensOnHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding KeepScreensOn}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding KeepScreensOn}" AutomationProperties.Name="{l:T 'Keep app windows on when locked'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Text="{l:T 'Play device audio here'}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding Audio}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding Audio}" AutomationProperties.Name="{l:T 'Play device audio here'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Text="{l:T 'Mirror window always on top'}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding OnTop}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding OnTop}" AutomationProperties.Name="{l:T 'Mirror window always on top'}" />
                 </Grid>
               </StackPanel>
             </Border>
@@ -201,7 +208,7 @@
                     <TextBlock Text="{l:T 'Keep local browser server ready for bookmarks'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding BrowserServerKeepReadyHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding BrowserServerKeepReady}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding BrowserServerKeepReady}" AutomationProperties.Name="{l:T 'Keep local browser server ready for bookmarks'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="180,*,Auto" ColumnSpacing="10">
@@ -231,7 +238,7 @@
                     <TextBlock Text="{l:T 'Sync clipboard automatically'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding ClipboardSyncHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding ClipboardSync}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding ClipboardSync}" AutomationProperties.Name="{l:T 'Sync clipboard automatically'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
@@ -239,7 +246,7 @@
                     <TextBlock Text="{l:T 'Auto-save new photos &amp; screenshots'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding AutoDownloadMediaHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoDownloadMedia}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoDownloadMedia}" AutomationProperties.Name="{l:T 'Auto-save new photos &amp; screenshots'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
@@ -247,7 +254,7 @@
                     <TextBlock Text="{l:T 'Auto-copy 2FA codes from notifications'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding AutoCopyOtpHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoCopyOtp}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoCopyOtp}" AutomationProperties.Name="{l:T 'Auto-copy 2FA codes from notifications'}" />
                 </Grid>
               </StackPanel>
             </Border>
@@ -263,7 +270,7 @@
                     <TextBlock Text="{l:T 'Connect to known devices by themselves'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding AutoConnectHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoConnect}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoConnect}" AutomationProperties.Name="{l:T 'Connect to known devices by themselves'}" />
                 </Grid>
                 <Border Classes="rowsep" />
                 <Grid ColumnDefinitions="*,Auto">
@@ -271,7 +278,7 @@
                     <TextBlock Text="{l:T 'Disconnect idle Wi-Fi devices while in the background'}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding DisconnectInBackgroundHint}" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding DisconnectInBackground}" />
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding DisconnectInBackground}" AutomationProperties.Name="{l:T 'Disconnect idle Wi-Fi devices while in the background'}" />
                 </Grid>
               </StackPanel>
             </Border>
@@ -282,29 +289,33 @@
             <Border Classes="card" Padding="16">
               <StackPanel Spacing="10">
                 <TextBlock Classes="heading" Text="{l:T 'Updates'}" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="2" Margin="0,0,16,0">
-                    <TextBlock Text="{l:T 'Install new versions automatically (from GitHub)'}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding AutoUpdateHint}" />
+                <StackPanel Spacing="10" IsVisible="{Binding SelfUpdatesSupported}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2" Margin="0,0,16,0">
+                      <TextBlock Text="{l:T 'Install new versions automatically (from GitHub)'}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <TextBlock Classes="small" TextWrapping="Wrap" Text="{Binding AutoUpdateHint}" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoUpdate}" AutomationProperties.Name="{l:T 'Install new versions automatically (from GitHub)'}" />
+                  </Grid>
+                  <Border Classes="rowsep" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{l:T 'Include beta versions'}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
+                    <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding BetaUpdates}" AutomationProperties.Name="{l:T 'Include beta versions'}" />
+                  </Grid>
+                  <Expander Header="{l:T 'Other update source'}" Padding="0,6,0,0">
+                    <StackPanel Spacing="6">
+                      <TextBlock Classes="small" TextWrapping="Wrap"
+                                 Text="{l:T 'Only if your organisation publishes its own builds: a web address or a folder with the releases. Leave empty for GitHub.'}" />
+                      <TextBox Text="{Binding UpdateSource}" PlaceholderText="{l:T 'https://… or C:\…\releases'}" />
+                    </StackPanel>
+                  </Expander>
+                  <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+                    <Button Content="{l:T 'Check for updates now'}" Command="{Binding CheckUpdatesCommand}" IsEnabled="{Binding !IsChecking}" />
+                    <TextBlock Text="{Binding UpdateStatus}" Classes="dim" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
                   </StackPanel>
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding AutoUpdate}" />
-                </Grid>
-                <Border Classes="rowsep" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{l:T 'Include beta versions'}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0" />
-                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" MinWidth="0" IsChecked="{Binding BetaUpdates}" />
-                </Grid>
-                <Expander Header="{l:T 'Other update source'}" Padding="0,6,0,0">
-                  <StackPanel Spacing="6">
-                    <TextBlock Classes="small" TextWrapping="Wrap"
-                               Text="{l:T 'Only if your organisation publishes its own builds: a web address or a folder with the releases. Leave empty for GitHub.'}" />
-                    <TextBox Text="{Binding UpdateSource}" PlaceholderText="{l:T 'https://… or C:\…\releases'}" />
-                  </StackPanel>
-                </Expander>
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                  <Button Content="{l:T 'Check for updates now'}" Command="{Binding CheckUpdatesCommand}" IsEnabled="{Binding !IsChecking}" />
-                  <TextBlock Text="{Binding UpdateStatus}" Classes="dim" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
                 </StackPanel>
+                <TextBlock Classes="small" TextWrapping="Wrap" IsVisible="{Binding IsStoreBuild}"
+                           Text="{l:T 'Updates for this copy are managed automatically by the Microsoft Store.'}" />
               </StackPanel>
             </Border>
 

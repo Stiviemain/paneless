@@ -123,7 +123,7 @@
           <TextBlock Classes="label" Text="{Binding CommandsHint}" />
           <TextBox Classes="mono" Text="{Binding EditCommands}" AcceptsReturn="True" TextWrapping="NoWrap"
                    Height="112" IsReadOnly="{Binding IsBuiltIn}"
-                   PlaceholderText="{l:T 'adb shell dumpsys deviceidle disable'}" />
+                   PlaceholderText="adb shell dumpsys deviceidle disable" />
           <CheckBox Content="{l:T 'Ask before running'}" IsChecked="{Binding EditConfirm}" IsVisible="{Binding IsMine}" Margin="0,6,0,0" />
         </StackPanel>
 
@@ -179,7 +179,8 @@
                 <DataTemplate x:DataType="vm:TargetGroup">
                   <StackPanel>
                     <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="34" IsVisible="{Binding ShowHeader}">
-                      <ToggleButton Classes="chev" IsChecked="{Binding IsExpanded}" ToolTip.Tip="{l:T 'Show or hide the devices'}">
+                      <ToggleButton Classes="chev" IsChecked="{Binding IsExpanded}" ToolTip.Tip="{l:T 'Show or hide the devices'}"
+                                    AutomationProperties.Name="{l:T 'Show or hide the devices'}">
                         <Panel Width="16" Height="16">
                           <Path Classes="chevron" Data="M4 6 L8 10 L12 6" IsVisible="{Binding IsExpanded}" />
                           <Path Classes="chevron" Data="M6 4 L10 8 L6 12" IsVisible="{Binding !IsExpanded}" />

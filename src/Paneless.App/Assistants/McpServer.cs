@@ -36,8 +36,10 @@ public sealed class McpServer(AssistantTools tools) : IDisposable
 
     public void Stop()
     {
-        _cts?.Cancel();
-        _cts = null;
+        var cts = Interlocked.Exchange(ref _cts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
     }
 
     async Task AcceptLoopAsync(CancellationToken ct)
@@ -62,30 +64,40 @@ public sealed class McpServer(AssistantTools tools) : IDisposable
         var session = new Session();
         _sessions[session] = 0;
         ClientsChanged?.Invoke();
-        var writeGate = new SemaphoreSlim(1, 1);
+        using var writeGate = new SemaphoreSlim(1, 1);
+        var inFlight = new List<Task>();
         try
         {
             using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 1 << 16, leaveOpen: true);
-            var writer = new StreamWriter(pipe, new UTF8Encoding(false), 1 << 16, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 1 << 16, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
             while (!ct.IsCancellationRequested && await reader.ReadLineAsync(ct) is { } line)
             {
                 if (McpConfig.Message(line) is not { } message) continue;
+                inFlight.RemoveAll(t => t.IsCompleted);
                 // Requests run concurrently (a confirmation dialog mustn't block a "ping").
-                _ = Task.Run(async () =>
+                inFlight.Add(Task.Run(async () =>
                 {
-                    var reply = await HandleAsync(message, session);
-                    if (reply == null) return;
-                    await writeGate.WaitAsync();
-                    try { await writer.WriteLineAsync(reply.ToJsonString()); }
-                    catch { }
-                    finally { writeGate.Release(); }
-                });
+                    try
+                    {
+                        var reply = await HandleAsync(message, session);
+                        if (reply == null || ct.IsCancellationRequested) return;
+                        await writeGate.WaitAsync(ct);
+                        try { await writer.WriteLineAsync(reply.ToJsonString()); }
+                        catch { }
+                        finally { try { writeGate.Release(); } catch (ObjectDisposedException) { } }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (ObjectDisposedException) { }
+                }, CancellationToken.None));
             }
+            if (inFlight.Count > 0)
+                await Task.WhenAll(inFlight);
         }
         catch { /* client went away */ }
         finally
         {
             try { pipe.Dispose(); } catch { }
+            try { await Task.WhenAny(Task.WhenAll(inFlight), Task.Delay(500)); } catch { }
             _sessions.TryRemove(session, out _);
             ClientsChanged?.Invoke();
         }

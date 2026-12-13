@@ -275,8 +275,9 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
         if (await _s.Adb.GetDisplaySizeAsync(_session.Serial) is { } now) _size = now;
         var toLandscape = _size.H >= _size.W;
         var mode = await _s.Adb.ShellAsync(_session.Serial, "wm user-rotation");
-        var modern = mode.Ok && (mode.Output.StartsWith("free") || mode.Output.StartsWith("lock"));
-        _rotationBefore ??= modern ? mode.Output.Trim() : "legacy:" + (await _s.Adb.ShellAsync(_session.Serial, "settings get system accelerometer_rotation")).Output.Trim();
+        var trimmedMode = mode.Output.Trim();
+        var modern = mode.Ok && IsValidRotationMode(trimmedMode);
+        _rotationBefore ??= modern ? trimmedMode : "legacy:" + (await _s.Adb.ShellAsync(_session.Serial, "settings get system accelerometer_rotation")).Output.Trim();
         if (modern) await Shell($"wm user-rotation lock {(toLandscape ? 1 : 0)}");
         else await Shell($"settings put system accelerometer_rotation 0; settings put system user_rotation {(toLandscape ? 1 : 0)}");
 
@@ -289,12 +290,19 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
         CheckOrientation();
     }
 
+    static bool IsValidRotationMode(string s) =>
+        s == "free" || (s.StartsWith("lock ", StringComparison.Ordinal) && s.Length == 6 && s[5] is >= '0' and <= '3');
+
     async Task RestoreRotationAsync()
     {
         if (_rotationBefore == null || _s.Adb == null) return;
-        var cmd = _rotationBefore.StartsWith("legacy:")
-            ? $"settings put system accelerometer_rotation {(_rotationBefore.EndsWith("1") ? 1 : 0)}"
-            : "wm user-rotation " + _rotationBefore;
+        string? cmd;
+        if (_rotationBefore.StartsWith("legacy:", StringComparison.Ordinal))
+            cmd = $"settings put system accelerometer_rotation {(_rotationBefore.EndsWith("1") ? 1 : 0)}";
+        else if (IsValidRotationMode(_rotationBefore))
+            cmd = "wm user-rotation " + _rotationBefore;
+        else
+            return;
         try { await _s.Adb.ShellAsync(_session.Serial, cmd); } catch { }
     }
 
@@ -345,17 +353,11 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
         catch (Exception ex) { Hint = Loc.T("Couldn't save the screenshot: ") + ex.Message; }
     }
 
-    /// <summary>Shows the saved file in the file manager.</summary>
+    /// <summary>Shows the saved file or folder in the file manager.</summary>
     internal static void Reveal(string file)
     {
-        try
-        {
-            if (OperatingSystem.IsWindows())
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = false });
-            else if (OperatingSystem.IsMacOS()) System.Diagnostics.Process.Start("open", ["-R", file]);
-            else System.Diagnostics.Process.Start("xdg-open", Path.GetDirectoryName(file)!);
-        }
-        catch { /* the status line still says where it is */ }
+        if (Directory.Exists(file)) Paneless.App.Reveal.Folder(file);
+        else Paneless.App.Reveal.File(file);
     }
 
     [RelayCommand] void Scripts() => OpenScripts?.Invoke();

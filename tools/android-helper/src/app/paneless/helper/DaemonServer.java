@@ -12,6 +12,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -110,21 +112,72 @@ public final class DaemonServer {
     }
 
     public void run(String socketName) throws Exception {
+        run(socketName, null);
+    }
+
+    public void run(String socketName, String expectedAuthToken) throws Exception {
         LocalServerSocket server = new LocalServerSocket(socketName);
+        AtomicBoolean accepted = new AtomicBoolean(false);
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(10_000L);
+                if (!accepted.get()) {
+                    try { server.close(); } catch (IOException ignored) { }
+                }
+            } catch (InterruptedException ignored) { }
+        }, "paneless-accept-timeout");
+        watchdog.setDaemon(true);
+        watchdog.start();
+
         System.out.println("READY " + socketName);
         System.out.flush();
 
         LocalSocket client;
         try {
             client = server.accept();
+            accepted.set(true);
+            watchdog.interrupt();
         } finally {
             // Single-client lockdown: close the listening socket immediately after Paneless connects.
             try { server.close(); } catch (IOException ignored) { }
         }
 
+        // Exit cleanly if the parent adb shell stdin closes (e.g. PC crashed or killed adb).
+        Thread stdinWatch = new Thread(() -> {
+            try {
+                while (System.in.read() != -1) { /* drain */ }
+            } catch (IOException ignored) { }
+            closed.set(true);
+            try { client.close(); } catch (IOException ignored) { }
+        }, "paneless-stdin-watch");
+        stdinWatch.setDaemon(true);
+        stdinWatch.start();
+
         try {
+            try {
+                if (client.getPeerCredentials().getUid() != android.os.Process.myUid()) {
+                    return;
+                }
+            } catch (Throwable ignored) {
+                return;
+            }
+
             FrameChannel ch = new FrameChannel(client.getInputStream(), client.getOutputStream());
-            this.channel = ch;
+            if (expectedAuthToken != null && !expectedAuthToken.isEmpty()) {
+                FrameChannel.Frame first = ch.read();
+                if (first == null) return;
+                String supplied = first.header.optString("auth", "");
+                byte[] expectedBytes = expectedAuthToken.getBytes(StandardCharsets.UTF_8);
+                byte[] suppliedBytes = supplied.getBytes(StandardCharsets.UTF_8);
+                if (!MessageDigest.isEqual(expectedBytes, suppliedBytes)) {
+                    sendResponse(ch, first.header.optLong("id", 0), Result.fail("Unauthorized"));
+                    return;
+                }
+                this.channel = ch;
+                dispatch(ch, first);
+            } else {
+                this.channel = ch;
+            }
 
             while (!closed.get()) {
                 FrameChannel.Frame frame = ch.read();

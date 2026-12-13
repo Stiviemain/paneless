@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.SparseArray;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -32,6 +33,37 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class UiModule {
     private static final long IDLE_DETACH_MS = 90_000L;
     private static final int FLAG_DONT_SUPPRESS = 1;
+    private static final Method IS_ACCESSIBILITY_DATA_SENSITIVE;
+
+    static {
+        Method m = null;
+        try {
+            m = AccessibilityNodeInfo.class.getMethod("isAccessibilityDataSensitive");
+        } catch (Throwable ignored) { }
+        IS_ACCESSIBILITY_DATA_SENSITIVE = m;
+    }
+
+    private static boolean isSensitiveNode(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if (node.isPassword()) return true;
+        int inputType = node.getInputType();
+        int cls = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
+        if (cls == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) {
+            return true;
+        }
+        if (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) {
+            return true;
+        }
+        if (IS_ACCESSIBILITY_DATA_SENSITIVE != null) {
+            try {
+                if (Boolean.TRUE.equals(IS_ACCESSIBILITY_DATA_SENSITIVE.invoke(node))) return true;
+            } catch (Throwable ignored) { }
+        }
+        return false;
+    }
 
     @FunctionalInterface
     public interface NotificationEventCallback {
@@ -255,11 +287,12 @@ public final class UiModule {
         boolean editable = node.isEditable();
         boolean scrollable = node.isScrollable();
         boolean checkable = node.isCheckable();
-        boolean password = node.isPassword();
+        boolean password = isSensitiveNode(node);
 
         String text = node.getText() != null ? node.getText().toString().trim() : "";
         if (password && !text.isEmpty()) text = "••••••••";
         String desc = node.getContentDescription() != null ? node.getContentDescription().toString().trim() : "";
+        if (password && !desc.isEmpty()) desc = "••••••••";
         String resId = node.getViewIdResourceName() != null ? node.getViewIdResourceName() : "";
 
         boolean isInteractive = clickable || longClickable || editable || scrollable || checkable;
@@ -431,7 +464,11 @@ public final class UiModule {
         if (!node.isVisibleToUser()) return;
 
         boolean ok = true;
-        if (!matchText.isEmpty()) {
+        boolean sensitive = isSensitiveNode(node);
+        if (sensitive && (!matchText.isEmpty() || !matchDesc.isEmpty())) {
+            ok = false;
+        }
+        if (ok && !matchText.isEmpty()) {
             String t = node.getText() != null ? node.getText().toString() : "";
             ok = t.toLowerCase(Locale.ROOT).contains(matchText.toLowerCase(Locale.ROOT));
         }

@@ -12,12 +12,11 @@ namespace Paneless.Core;
 /// used to stream a device screen, second screen, or remote app into a local browser tab without opening a desktop window.</summary>
 public sealed class ScrcpyStreamSession : IAsyncDisposable
 {
-    static readonly SemaphoreSlim PushLock = new(1, 1);
     static string? _cachedServerVersion;
 
     readonly AdbClient _adb;
     readonly Process _serverProcess;
-    readonly int _localPort;
+    int _forwardPort;
     readonly TcpClient _videoClient;
     readonly TcpClient? _audioClient;
     readonly TcpClient _controlClient;
@@ -34,7 +33,7 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         string serial,
         AdbClient adb,
         Process serverProcess,
-        int localPort,
+        int forwardPort,
         TcpClient videoClient,
         TcpClient? audioClient,
         TcpClient controlClient)
@@ -42,7 +41,7 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         Serial = serial;
         _adb = adb;
         _serverProcess = serverProcess;
-        _localPort = localPort;
+        _forwardPort = forwardPort;
         _videoClient = videoClient;
         _audioClient = audioClient;
         _controlClient = controlClient;
@@ -92,8 +91,12 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
                 var parts = first.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (parts.Length >= 2 && parts[0].Equals("scrcpy", StringComparison.OrdinalIgnoreCase))
                 {
-                    _cachedServerVersion = parts[1].Trim();
-                    return _cachedServerVersion;
+                    var ver = parts[1].Trim();
+                    if (ScrcpyProtocol.IsValidServerVersion(ver))
+                    {
+                        _cachedServerVersion = ver;
+                        return _cachedServerVersion;
+                    }
                 }
             }
         }
@@ -101,36 +104,12 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         return ScrcpyProtocol.DefaultServerVersion;
     }
 
-    static async Task EnsureServerPushedAsync(AdbClient adb, string serial, string localServerPath, CancellationToken ct)
+    static async Task PushSessionServerAsync(AdbClient adb, string serial, string localServerPath, string remoteJarPath, CancellationToken ct)
     {
-        var expectedSize = new FileInfo(localServerPath).Length;
-        await PushLock.WaitAsync(ct);
-        try
-        {
-            // scrcpy-server deletes its own jar via cleanup=true on launch, so verify live presence + exact byte size on the device.
-            var probe = await adb.ShellAsync(
-                serial,
-                $"wc -c < {DeviceFileOps.ShellQuote(ScrcpyProtocol.RemoteServerJarPath)} 2>/dev/null",
-                TimeSpan.FromSeconds(5));
-            if (probe.Ok && long.TryParse(probe.Output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var remoteSize)
-                && remoteSize == expectedSize)
-                return;
-
-            var res = await adb.RunAsync(TimeSpan.FromSeconds(20), "-s", serial, "push", localServerPath, ScrcpyProtocol.RemoteServerJarPath);
-            if (!res.Ok)
-                throw new InvalidOperationException(res.LastLine.Length > 0 ? res.LastLine : Text.T("Couldn't push scrcpy-server to the device."));
-        }
-        finally
-        {
-            PushLock.Release();
-        }
-    }
-
-    static int PickFreeLoopbackPort()
-    {
-        using var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        return ((IPEndPoint)l.LocalEndpoint).Port;
+        var res = await adb.RunAsync(TimeSpan.FromSeconds(20), "-s", serial, "push", localServerPath, remoteJarPath);
+        if (!res.Ok)
+            throw new InvalidOperationException(res.LastLine.Length > 0 ? res.LastLine : Text.T("Couldn't push scrcpy-server to the device."));
+        _ = await adb.ShellAsync(serial, $"chmod 0444 {DeviceFileOps.ShellQuote(remoteJarPath)}", TimeSpan.FromSeconds(5));
     }
 
     /// <summary>Starts <c>scrcpy-server</c> on <paramref name="serial"/>, connects video/audio/control sockets,
@@ -147,16 +126,21 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         var serverJar = FindServerJar(tools)
                         ?? throw new FileNotFoundException(Text.T("scrcpy-server was not found next to scrcpy."));
         var version = await DetectServerVersionAsync(tools, ct);
-        await EnsureServerPushedAsync(adb, serial, serverJar, ct);
 
         var scid = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
-        var opts = options with { Scid = scid, ServerVersion = version };
-        var localPort = PickFreeLoopbackPort();
-        var abstractSocket = $"localabstract:scrcpy_{(scid & 0x7FFF_FFFFu):x8}";
+        var scidHex = (scid & 0x7FFF_FFFFu).ToString("x8", CultureInfo.InvariantCulture);
+        var remoteJarPath = $"/data/local/tmp/paneless-scrcpy-{scidHex}.jar";
+        await PushSessionServerAsync(adb, serial, serverJar, remoteJarPath, ct);
 
-        var fwd = await adb.RunAsync(TimeSpan.FromSeconds(6), "-s", serial, "forward", $"tcp:{localPort}", abstractSocket);
-        if (!fwd.Ok)
+        var opts = options with { Scid = scid, ServerVersion = version, RemoteServerJarPath = remoteJarPath };
+        var abstractSocket = $"localabstract:scrcpy_{scidHex}";
+
+        var fwd = await adb.RunAsync(TimeSpan.FromSeconds(6), "-s", serial, "forward", "tcp:0", abstractSocket);
+        if (!fwd.Ok || !int.TryParse(fwd.Output.Trim().Split('\n')[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var localPort) || localPort <= 0)
+        {
+            _ = adb.ShellAsync(serial, $"rm -f {DeviceFileOps.ShellQuote(remoteJarPath)}", TimeSpan.FromSeconds(3));
             throw new InvalidOperationException(fwd.LastLine.Length > 0 ? fwd.LastLine : Text.T("Couldn't forward scrcpy socket."));
+        }
 
         var shellCmd = ScrcpyProtocol.BuildServerLaunchCommand(opts);
         var psi = new ProcessStartInfo(adb.AdbPath)
@@ -175,6 +159,7 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         TcpClient? videoClient = null;
         TcpClient? audioClient = null;
         TcpClient? controlClient = null;
+        var forwardActive = true;
 
         try
         {
@@ -203,7 +188,11 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
             controlClient = new TcpClient { NoDelay = true };
             await controlClient.ConnectAsync(IPAddress.Loopback, localPort, ct);
 
-            var session = new ScrcpyStreamSession(serial, adb, proc, localPort, videoClient, audioClient, controlClient);
+            // All streams are already connected; remove the temporary loopback port forward right away.
+            forwardActive = false;
+            try { await adb.RunAsync(TimeSpan.FromSeconds(3), "-s", serial, "forward", "--remove", $"tcp:{localPort}"); } catch { }
+
+            var session = new ScrcpyStreamSession(serial, adb, proc, 0, videoClient, audioClient, controlClient);
             lock (logBuf) session._serverLog.Append(logBuf);
 
             // Read 4-byte video codec ID header (scrcpy 5.0.1 send_stream_meta=true, send_device_meta=false).
@@ -242,7 +231,9 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
             controlClient?.Dispose();
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
             proc.Dispose();
-            _ = adb.RunAsync(TimeSpan.FromSeconds(3), "-s", serial, "forward", "--remove", $"tcp:{localPort}");
+            if (forwardActive)
+                _ = adb.RunAsync(TimeSpan.FromSeconds(3), "-s", serial, "forward", "--remove", $"tcp:{localPort}");
+            _ = adb.ShellAsync(serial, $"rm -f {DeviceFileOps.ShellQuote(remoteJarPath)}", TimeSpan.FromSeconds(3));
             throw;
         }
     }
@@ -323,6 +314,8 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
                     }
                     continue;
                 }
+                if (info.PayloadSize > ScrcpyProtocol.MaxVideoPacketBytes)
+                    throw new InvalidDataException($"Video packet size {info.PayloadSize} exceeds safety limit.");
                 var payload = info.PayloadSize == 0 ? [] : new byte[info.PayloadSize];
                 if (info.PayloadSize > 0 && !await ReadExactOrEofAsync(_videoStream, payload, ct))
                     break;
@@ -348,6 +341,7 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
                     break;
                 var info = ScrcpyProtocol.ParseVideoHeader12(header);
                 if (info.IsSessionMeta || info.PayloadSize <= 0) continue;
+                if (info.PayloadSize > ScrcpyProtocol.MaxAudioPacketBytes) break;
                 var payload = new byte[info.PayloadSize];
                 if (!await ReadExactOrEofAsync(_audioStream, payload, ct))
                     break;
@@ -435,7 +429,9 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         try { _controlClient.Dispose(); } catch { }
         try { if (!_serverProcess.HasExited) _serverProcess.Kill(entireProcessTree: true); } catch { }
         try { _serverProcess.Dispose(); } catch { }
-        try { await _adb.RunAsync(TimeSpan.FromSeconds(3), "-s", Serial, "forward", "--remove", $"tcp:{_localPort}"); } catch { }
+        var port = Interlocked.Exchange(ref _forwardPort, 0);
+        if (port > 0)
+            try { await _adb.RunAsync(TimeSpan.FromSeconds(3), "-s", Serial, "forward", "--remove", $"tcp:{port}"); } catch { }
         _cts.Dispose();
         _controlLock.Dispose();
     }

@@ -11,6 +11,7 @@ import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.os.SystemClock;
@@ -203,7 +204,12 @@ public final class TelemetryModule {
                 } catch (Throwable ignored) { }
             };
             try {
-                pm.addThermalStatusListener(thermalListener);
+                Handler h = server.handler();
+                if (h != null) {
+                    pm.addThermalStatusListener(h::post, thermalListener);
+                } else {
+                    pm.addThermalStatusListener(thermalListener);
+                }
             } catch (Throwable t) {
                 thermalListener = null;
             }

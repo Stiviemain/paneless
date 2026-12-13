@@ -412,6 +412,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ObservableCollection<SettingRow> QualityRows { get; }
     public bool AutostartSupported => Platform.Autostart.IsSupported;
+    public bool IsStoreBuild => AppPaths.IsWindowsPackaged;
+    public bool SelfUpdatesSupported => !AppPaths.IsWindowsPackaged;
+    public bool ShowAutostartSeparator => AutostartSupported || IsStoreBuild;
     public string StartWithSystemLabel => OperatingSystem.IsWindows()
         ? Loc.T("Start Paneless with Windows (in the notification area)")
         : Loc.T("Start Paneless when you log in (in the notification area)");
@@ -469,9 +472,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string AutoUpdateHint => Loc.T("Paneless looks for a new version at start-up and every few hours, downloads it in the background and installs it when you close Paneless.");
     public string BrowserServerKeepReadyHint => Loc.T("Keeps the localhost web listener ready while Paneless runs (so saved browser bookmarks work anytime). Uses zero ADB or phone battery until you open a tab.");
 
-    public string VersionText => $"Paneless {AppServices.Version}";
+    public string VersionText => AppPaths.IsWindowsPackaged
+        ? $"Paneless {AppServices.Version} (Microsoft Store)"
+        : $"Paneless {AppServices.Version}";
     [RelayCommand] void OpenLogsFolder() => Reveal.Folder(AppPaths.LogDir);
     [RelayCommand] void OpenDataFolder() => Reveal.Folder(AppPaths.DataDir);
+    [RelayCommand] void OpenStartupSettings() => Platform.Autostart.OpenWindowsStartupSettings();
     [RelayCommand] void ShowOnboarding() => OpenOnboarding?.Invoke();
     [RelayCommand] async Task OpenBrowserHub()
     {
@@ -714,6 +720,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
+            if (_s.Unlock != null) await _s.Unlock.RemoveAllCodesAsync();
             SettingsBackup.ResetToDefaults(
                 _s.Data,
                 _s.Scripts,

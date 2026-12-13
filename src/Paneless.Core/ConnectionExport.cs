@@ -88,8 +88,27 @@ public static class ConnectionExporters
         (b[6], b[7]) = (b[7], b[6]);
     }
 
+    public static bool IsSafeTargetId(string? targetId)
+    {
+        if (string.IsNullOrWhiteSpace(targetId) || targetId.Length > 256) return false;
+        foreach (var c in targetId)
+        {
+            if (char.IsControl(c) || c is '"' or '\'' or '&' or '|' or '^' or '%' or '<' or '>' or ';' or '`')
+                return false;
+        }
+        return true;
+    }
+
+    public static string CleanXmlText(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        return new string(value.Where(c => c is '\t' or '\n' or '\r' || !char.IsControl(c)).ToArray());
+    }
+
     public static string BuildArguments(ExportEntry entry, ExportDisplayMode mode)
     {
+        if (!IsSafeTargetId(entry.TargetId))
+            throw new ArgumentException("Unsafe characters in export target id.", nameof(entry));
         var targetFlag = entry.Kind switch
         {
             ExportEntryKind.RemoteApp => "--open-app",
@@ -143,16 +162,17 @@ public sealed class RdmConnectionExporter : IConnectionExporter
         foreach (var entry in entries)
         {
             var id = ConnectionExporters.DeterministicGuid(entry.StableKey).ToString("D");
-            var group = ConnectionExporters.CombineFolder(rootFolder, entry.Folder);
+            var group = ConnectionExporters.CleanXmlText(ConnectionExporters.CombineFolder(rootFolder, entry.Folder));
             var cmd = ConnectionExporters.BuildCommandLine(exePath, entry, mode);
 
             var conn = new XElement("Connection",
                 new XElement("ConnectionType", "CommandLine"),
                 new XElement("ID", id),
-                new XElement("Name", entry.Name));
+                new XElement("Name", ConnectionExporters.CleanXmlText(entry.Name)));
 
             if (group.Length > 0) conn.Add(new XElement("Group", group));
-            if (!string.IsNullOrWhiteSpace(entry.Description)) conn.Add(new XElement("Description", entry.Description));
+            var desc = ConnectionExporters.CleanXmlText(entry.Description);
+            if (!string.IsNullOrWhiteSpace(desc)) conn.Add(new XElement("Description", desc));
 
             if (entry.IconPng is { Length: > 0 } png)
             {

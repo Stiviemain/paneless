@@ -478,7 +478,7 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         {
             if (!File.Exists(RemoteAppStore.IconPng(app.Id))) RemoteAppIcons.Save(app, null);
             else RemoteAppIcons.WriteIco(app);   // the name (letter tile) may have changed
-            foreach (var old in app.Shortcuts) { try { File.Delete(old); } catch { } }
+            foreach (var old in app.Shortcuts) SafeDeleteShortcut(old);
             app.Shortcuts.Clear();
             var exe = AppPaths.ExecutablePath;
             var description = Loc.F("{0} on {1}, opened with Paneless", app.Name, _main.DeviceNameFor(app));
@@ -534,6 +534,37 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     /// <summary>The taskbar identity of a remote app: its window and its shortcuts share it, so they're one taskbar button.</summary>
     public static string AppUserModelId(RemoteApp app) => "Paneless.RemoteApp." + app.Id;
 
+    static void SafeDeleteShortcut(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var ext = Path.GetExtension(full);
+            if (!string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(ext, ".desktop", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string[] allowedRoots = OperatingSystem.IsWindows()
+                ? [Platform.ShellLinks.DesktopFolder, Platform.ShellLinks.StartMenuFolder]
+                : [Platform.LinuxShortcuts.DesktopFolder, Platform.LinuxShortcuts.ApplicationsFolder];
+
+            foreach (var root in allowedRoots)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                var normRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                               + Path.DirectorySeparatorChar;
+                if (full.StartsWith(normRoot, cmp) && File.Exists(full))
+                {
+                    File.Delete(full);
+                    return;
+                }
+            }
+        }
+        catch { }
+    }
+
     [RelayCommand(CanExecute = nameof(CanAct))]
     async Task Remove()
     {
@@ -544,7 +575,7 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         if (ConfirmAsync != null && !await ConfirmAsync(Loc.T("Remove remote app"), text)) return;
         if (!_s.Demo)
         {
-            foreach (var f in item.App.Shortcuts) { try { File.Delete(f); } catch { } }
+            foreach (var f in item.App.Shortcuts) SafeDeleteShortcut(f);
             RemoteAppIcons.Delete(item.App.Id);
         }
         _s.RemoteApps.All.Remove(item.App);

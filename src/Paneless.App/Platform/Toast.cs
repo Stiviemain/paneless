@@ -41,6 +41,7 @@ static class WinToast
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int message, ref NOTIFYICONDATA data);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int ExtractIconEx(string file, int index, out nint large, out nint small, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint param);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(nint hIcon);
     [DllImport("user32.dll")] static extern bool DestroyWindow(nint hWnd);
 
     const int NIM_ADD = 0, NIM_DELETE = 2, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIIF_USER = 4, NIIF_LARGE_ICON = 0x20;
@@ -51,10 +52,11 @@ static class WinToast
     {
         var t = new Thread(() =>
         {
+            nint hwnd = 0, large = 0, small = 0;
             try
             {
-                var hwnd = CreateWindowEx(0, "STATIC", "Paneless notification", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, 0, 0);
-                ExtractIconEx(Environment.ProcessPath ?? "", 0, out var large, out var small, 1);
+                hwnd = CreateWindowEx(0, "STATIC", "Paneless notification", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, 0, 0);
+                ExtractIconEx(AppPaths.ExecutablePath, 0, out large, out small, 1);
                 int id;
                 lock (Gate) id = _nextId++;
                 var data = new NOTIFYICONDATA
@@ -67,9 +69,14 @@ static class WinToast
                 Shell_NotifyIcon(NIM_ADD, ref data);
                 Thread.Sleep(9000);
                 Shell_NotifyIcon(NIM_DELETE, ref data);
-                DestroyWindow(hwnd);
             }
             catch { /* a notification is a nicety */ }
+            finally
+            {
+                if (small != 0) DestroyIcon(small);
+                if (large != 0) DestroyIcon(large);
+                if (hwnd != 0) DestroyWindow(hwnd);
+            }
         }) { IsBackground = true, Name = "Paneless notification" };
         t.Start();
     }
@@ -105,8 +112,8 @@ static class LinuxToast
             if (_iconPath != null && File.Exists(_iconPath)) return _iconPath;
             try
             {
-                Directory.CreateDirectory(AppPaths.LogDir);
-                var path = Path.Combine(AppPaths.LogDir, "paneless-icon.png");
+                AppPaths.EnsurePrivateDirectory(AppPaths.CacheDir);
+                var path = Path.Combine(AppPaths.CacheDir, "paneless-icon.png");
                 if (!File.Exists(path))
                 {
                     using var src = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Paneless/Assets/Paneless.png"));

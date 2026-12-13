@@ -8,9 +8,13 @@ import android.os.IBinder;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Lists running tasks across main and virtual displays, hands off live tasks between displays
@@ -136,14 +140,39 @@ public final class TasksModule {
         }
 
         // Shell fallback works across OEMs when Binder method signature varies.
-        Process p = new ProcessBuilder("am", "display", "move-stack", String.valueOf(taskId), String.valueOf(displayId))
-                .redirectErrorStream(true).start();
-        int code = p.waitFor();
-        if (code != 0) return DaemonServer.Result.fail("Could not move task " + taskId + " to display " + displayId);
+        AmResult r = runAm(java.util.Arrays.asList(
+                "am", "display", "move-stack", String.valueOf(taskId), String.valueOf(displayId)), 8);
+        if (r.exitCode != 0) return DaemonServer.Result.fail("Could not move task " + taskId + " to display " + displayId);
         JSONObject res = new JSONObject();
         res.put("taskId", taskId);
         res.put("displayId", displayId);
         return DaemonServer.Result.ok(res);
+    }
+
+    private static boolean isValidPackageName(String pkg) {
+        if (pkg.isEmpty() || pkg.startsWith("-")) return false;
+        for (int i = 0; i < pkg.length(); i++) {
+            char c = pkg.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    private static boolean isSafeLaunchUri(String uri) {
+        if (uri.isEmpty() || uri.startsWith("-")) return false;
+        for (int i = 0; i < uri.length(); i++) {
+            if (uri.charAt(i) < 0x20) return false;
+        }
+        int colon = uri.indexOf(':');
+        if (colon <= 0) return false;
+        String scheme = uri.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
+        if (!Character.isLetter(scheme.charAt(0))) return false;
+        for (int i = 1; i < scheme.length(); i++) {
+            char c = scheme.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-')) return false;
+        }
+        return !("file".equals(scheme) || "content".equals(scheme) || "intent".equals(scheme) || "javascript".equals(scheme));
     }
 
     private DaemonServer.Result handleLaunch(JSONObject req) throws Exception {
@@ -154,6 +183,15 @@ public final class TasksModule {
 
         if (pkg.isEmpty() && uri.isEmpty()) {
             return DaemonServer.Result.fail("Specify package or uri.");
+        }
+        if (!pkg.isEmpty() && !isValidPackageName(pkg)) {
+            return DaemonServer.Result.fail("Invalid package name.");
+        }
+        if (!action.isEmpty() && !"android.intent.action.VIEW".equals(action)) {
+            return DaemonServer.Result.fail("Unsupported intent action.");
+        }
+        if (!uri.isEmpty() && !isSafeLaunchUri(uri)) {
+            return DaemonServer.Result.fail("Blocked or invalid URI scheme.");
         }
 
         java.util.ArrayList<String> cmd = new java.util.ArrayList<>();
@@ -188,11 +226,9 @@ public final class TasksModule {
             }
         }
 
-        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-        byte[] out = p.getInputStream().readAllBytes();
-        int code = p.waitFor();
-        String text = new String(out, java.nio.charset.StandardCharsets.UTF_8).trim();
-        if (code != 0 || text.contains("Error:")) {
+        AmResult r = runAm(cmd, 8);
+        String text = r.output.trim();
+        if (r.exitCode != 0 || text.contains("Error:")) {
             return DaemonServer.Result.fail(text.isEmpty() ? "Launch failed" : text);
         }
         JSONObject res = new JSONObject();
@@ -335,5 +371,41 @@ public final class TasksModule {
             } catch (NoSuchFieldException ignored) { }
         }
         return null;
+    }
+
+    private static final int MAX_AM_OUTPUT_BYTES = 64 * 1024;
+
+    private static final class AmResult {
+        final int exitCode;
+        final String output;
+
+        AmResult(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output;
+        }
+    }
+
+    private static AmResult runAm(List<String> cmd, int timeoutSec) throws Exception {
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        try {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            try (InputStream in = p.getInputStream()) {
+                int n;
+                while ((n = in.read(chunk)) >= 0) {
+                    if (buf.size() < MAX_AM_OUTPUT_BYTES) {
+                        int take = Math.min(n, MAX_AM_OUTPUT_BYTES - buf.size());
+                        buf.write(chunk, 0, take);
+                    }
+                }
+            }
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                throw new Exception("Command timed out");
+            }
+            return new AmResult(p.exitValue(), buf.toString(StandardCharsets.UTF_8.name()));
+        } finally {
+            if (p.isAlive()) p.destroyForcibly();
+        }
     }
 }

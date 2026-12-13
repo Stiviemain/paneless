@@ -1,4 +1,5 @@
 using Paneless.App.Localization;
+using Paneless.Core;
 using Velopack;
 using Velopack.Sources;
 
@@ -15,10 +16,14 @@ public static class Updates
 
     public static async Task<Check> CheckAsync(AppServices s, bool interactive)
     {
+        if (AppPaths.IsWindowsPackaged)
+            return new(false, Loc.T("Updates for this copy are managed automatically by the Microsoft Store."));
         if (_pending) return new(true, Loc.T("An update is ready: it’s installed when you close Paneless."));
         try
         {
             var custom = s.Data.Settings.UpdateSource.Trim();
+            if (custom.Length > 0 && !IsAllowedUpdateSource(custom))
+                return new(false, interactive ? Loc.T("Custom update source must be an https:// URL or a local folder.") : "");
             var um = custom.Length > 0
                 ? new UpdateManager(custom)
                 : new UpdateManager(new GithubSource(GitHubRepo, accessToken: null, prerelease: s.Data.Settings.BetaUpdates));
@@ -34,5 +39,14 @@ public static class Updates
         {
             return new(false, interactive ? Loc.F("Couldn’t check for updates: {0}", ex.Message) : "");
         }
+    }
+
+    internal static bool IsAllowedUpdateSource(string source)
+    {
+        if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme != Uri.UriSchemeFile)
+            return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        return !source.StartsWith(@"\\", StringComparison.Ordinal)
+               && !source.StartsWith("//", StringComparison.Ordinal)
+               && Directory.Exists(source);
     }
 }

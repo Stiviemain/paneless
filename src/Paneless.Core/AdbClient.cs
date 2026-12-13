@@ -186,12 +186,22 @@ public sealed partial class AdbClient(string adbPath)
         using var p = System.Diagnostics.Process.Start(psi)!;
         using var ms = new MemoryStream();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var stderrDrain = Task.Run(async () =>
+        {
+            try
+            {
+                var buf = new char[512];
+                while (await p.StandardError.ReadAsync(buf, cts.Token) > 0) { }
+            }
+            catch { }
+        }, CancellationToken.None);
         try
         {
             await p.StandardOutput.BaseStream.CopyToAsync(ms, cts.Token);
             await p.WaitForExitAsync(cts.Token);
         }
-        catch (OperationCanceledException) { try { p.Kill(); } catch { } return null; }
+        catch (OperationCanceledException) { try { p.Kill(entireProcessTree: true); } catch { } return null; }
+        await Task.WhenAny(stderrDrain, Task.Delay(250));
         var bytes = ms.ToArray();
         return bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == (byte)'P' ? bytes : null;
     }
@@ -325,8 +335,12 @@ public sealed partial class AdbClient(string adbPath)
         RunAsync(TimeSpan.FromMinutes(10), "-s", serial, "push", localPath, remoteDir.EndsWith('/') ? remoteDir : remoteDir + "/");
 
     /// <summary>Starts an app's main screen.</summary>
-    public Task<ProcessResult> LaunchAsync(string serial, string package) =>
-        ShellAsync(serial, $"monkey -p {ScriptText.ShellQuote(package)} -c android.intent.category.LAUNCHER 1");
+    public Task<ProcessResult> LaunchAsync(string serial, string package)
+    {
+        if (string.IsNullOrEmpty(package) || !package.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_'))
+            return Task.FromResult(new ProcessResult(false, false, -1, "Invalid package name."));
+        return ShellAsync(serial, $"monkey -p {ScriptText.ShellQuote(package)} -c android.intent.category.LAUNCHER 1");
+    }
 
     public async Task<bool> WaitReadyAsync(string serial, TimeSpan timeout)
     {

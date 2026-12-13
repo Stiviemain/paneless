@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Paneless.Core;
 
-public sealed record ProcessResult(bool Ok, bool TimedOut, int ExitCode, string Output)
+public sealed record ProcessResult(bool Ok, bool TimedOut, int ExitCode, string Output, string Stdout = "", string Stderr = "")
 {
     public string LastLine =>
         Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
@@ -30,30 +30,39 @@ public static class ProcessRunner
 
         using var p = new Process { StartInfo = psi };
         try { p.Start(); }
-        catch (Exception ex) { return new ProcessResult(false, false, -1, ex.Message); }
-
-        if (stdin != null) await p.StandardInput.WriteAsync(stdin);
-        p.StandardInput.Close();
-        var outTask = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        catch (Exception ex) { return new ProcessResult(false, false, -1, ex.Message, "", ex.Message); }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
+
+        var outTask = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+
         var timedOut = false;
-        try { await p.WaitForExitAsync(cts.Token); }
+        try
+        {
+            if (stdin != null)
+            {
+                await p.StandardInput.WriteAsync(stdin.AsMemory(), cts.Token);
+                await p.StandardInput.FlushAsync(cts.Token);
+            }
+            p.StandardInput.Close();
+            await p.WaitForExitAsync(cts.Token);
+        }
         catch (OperationCanceledException)
         {
             timedOut = true;
-            try { p.Kill(); } catch { /* already gone */ }
+            try { p.StandardInput.Close(); } catch { }
+            try { p.Kill(entireProcessTree: true); } catch { /* already gone */ }
         }
 
         // A background child (e.g. the adb server) can keep the pipes open; don't wait on it forever.
-        var output = "";
-        if (await Task.WhenAny(outTask, Task.Delay(1500, CancellationToken.None)) == outTask) output += outTask.Result;
-        if (await Task.WhenAny(errTask, Task.Delay(500, CancellationToken.None)) == errTask) output += "\n" + errTask.Result;
+        var stdout = await Task.WhenAny(outTask, Task.Delay(1500, CancellationToken.None)) == outTask ? outTask.Result : "";
+        var stderr = await Task.WhenAny(errTask, Task.Delay(500, CancellationToken.None)) == errTask ? errTask.Result : "";
+        var combined = string.IsNullOrEmpty(stderr) ? stdout : (string.IsNullOrEmpty(stdout) ? stderr : stdout + "\n" + stderr);
 
         var code = -1;
         if (!timedOut) { try { code = p.ExitCode; } catch { /* not available */ } }
-        return new ProcessResult(!timedOut && code == 0, timedOut, code, output.Trim());
+        return new ProcessResult(!timedOut && code == 0, timedOut, code, combined.Trim(), stdout, stderr);
     }
 }

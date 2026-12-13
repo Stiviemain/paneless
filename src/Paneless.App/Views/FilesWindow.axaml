@@ -153,10 +153,10 @@
     <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,8">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="2">
-          <Button Classes="tool" Content="←" Command="{Binding GoBackCommand}" IsEnabled="{Binding CanGoBack}" ToolTip.Tip="{l:T 'Back (Alt+Left)'}" />
-          <Button Classes="tool" Content="→" Command="{Binding GoForwardCommand}" IsEnabled="{Binding CanGoForward}" ToolTip.Tip="{l:T 'Forward (Alt+Right)'}" />
-          <Button Classes="tool" Content="↑" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" ToolTip.Tip="{l:T 'Up one folder (Alt+Up)'}" />
-          <Button Classes="tool" Content="↻" Command="{Binding RefreshCommand}" ToolTip.Tip="{l:T 'Refresh (F5)'}" />
+          <Button Classes="tool" Content="←" Command="{Binding GoBackCommand}" IsEnabled="{Binding CanGoBack}" ToolTip.Tip="{l:T 'Back (Alt+Left)'}" AutomationProperties.Name="{l:T 'Back (Alt+Left)'}" />
+          <Button Classes="tool" Content="→" Command="{Binding GoForwardCommand}" IsEnabled="{Binding CanGoForward}" ToolTip.Tip="{l:T 'Forward (Alt+Right)'}" AutomationProperties.Name="{l:T 'Forward (Alt+Right)'}" />
+          <Button Classes="tool" Content="↑" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" ToolTip.Tip="{l:T 'Up one folder (Alt+Up)'}" AutomationProperties.Name="{l:T 'Up one folder (Alt+Up)'}" />
+          <Button Classes="tool" Content="↻" Command="{Binding RefreshCommand}" ToolTip.Tip="{l:T 'Refresh (F5)'}" AutomationProperties.Name="{l:T 'Refresh (F5)'}" />
         </StackPanel>
 
         <Border x:Name="AddressBarBorder" Grid.Column="1" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="6,2" MinHeight="32">
@@ -182,7 +182,7 @@
                   </ItemsControl>
                 </StackPanel>
               </ScrollViewer>
-              <Button Grid.Column="1" Classes="flat" Padding="6,2" Content="✎" Command="{Binding BeginEditPathCommand}" ToolTip.Tip="{l:T 'Edit path (Ctrl+L)'}" />
+              <Button Grid.Column="1" Classes="flat" Padding="6,2" Content="✎" Command="{Binding BeginEditPathCommand}" ToolTip.Tip="{l:T 'Edit path (Ctrl+L)'}" AutomationProperties.Name="{l:T 'Edit path (Ctrl+L)'}" />
             </Grid>
 
             <!-- Direct editable path box -->
@@ -198,7 +198,7 @@
                    MinHeight="32" Padding="10,5,28,5" VerticalContentAlignment="Center" />
           <Button Classes="flat" Content="✕" FontSize="11" Padding="6,3" HorizontalAlignment="Right" VerticalAlignment="Center"
                   Margin="0,0,4,0" IsVisible="{Binding HasSearchText}" Command="{Binding ClearSearchCommand}"
-                  ToolTip.Tip="{l:T 'Clear filter'}" />
+                  ToolTip.Tip="{l:T 'Clear filter'}" AutomationProperties.Name="{l:T 'Clear filter'}" />
         </Grid>
       </Grid>
     </Border>
@@ -233,8 +233,8 @@
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
           <Border Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="2">
             <StackPanel Orientation="Horizontal" Spacing="2">
-              <Button Classes="tool" Classes.active="{Binding IsDetailsView}" Content="☰" Command="{Binding SetDetailsViewCommand}" ToolTip.Tip="{l:T 'Details view'}" Padding="8,4" MinHeight="26" />
-              <Button Classes="tool" Classes.active="{Binding IsGridView}" Content="⊞" Command="{Binding SetGridViewCommand}" ToolTip.Tip="{l:T 'Grid view'}" Padding="8,4" MinHeight="26" />
+              <Button Classes="tool" Classes.active="{Binding IsDetailsView}" Content="☰" Command="{Binding SetDetailsViewCommand}" ToolTip.Tip="{l:T 'Details view'}" AutomationProperties.Name="{l:T 'Details view'}" Padding="8,4" MinHeight="26" />
+              <Button Classes="tool" Classes.active="{Binding IsGridView}" Content="⊞" Command="{Binding SetGridViewCommand}" ToolTip.Tip="{l:T 'Grid view'}" AutomationProperties.Name="{l:T 'Grid view'}" Padding="8,4" MinHeight="26" />
             </StackPanel>
           </Border>
 
@@ -252,7 +252,7 @@
             </DropDownButton.Flyout>
           </DropDownButton>
 
-          <DropDownButton x:Name="OptionsDropButton" Classes="cmd" Content="⋯" ToolTip.Tip="{l:T 'More options'}">
+          <DropDownButton x:Name="OptionsDropButton" Classes="cmd" Content="⋯" ToolTip.Tip="{l:T 'More options'}" AutomationProperties.Name="{l:T 'More options'}">
             <DropDownButton.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedRight">
                 <MenuItem Header="{Binding ShowHiddenMenuHeader}" Command="{Binding ToggleShowHiddenCommand}" />
@@ -272,7 +272,7 @@
           <Border Background="{DynamicResource BadgeBrush}" CornerRadius="4" Padding="7,2" IsVisible="{Binding HasClipboard}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Text="{Binding ClipboardBannerText}" FontSize="11.5" Foreground="{DynamicResource LinkBrush}" VerticalAlignment="Center" />
-              <Button Classes="flat" Content="✕" FontSize="10.5" Padding="3,0" MinHeight="0" Command="{Binding ClearClipboardCommand}" ToolTip.Tip="{l:T 'Clear clipboard'}" />
+              <Button Classes="flat" Content="✕" FontSize="10.5" Padding="3,0" MinHeight="0" Command="{Binding ClearClipboardCommand}" ToolTip.Tip="{l:T 'Clear clipboard'}" AutomationProperties.Name="{l:T 'Clear clipboard'}" />
             </StackPanel>
           </Border>
         </StackPanel>

@@ -144,7 +144,8 @@ public sealed class LinuxSecretServiceVault : ISecretVault
     {
         if (_tool == null) return null;
         var r = await ProcessRunner.RunAsync(_tool, ["lookup", "service", "paneless", "account", sn], TimeSpan.FromSeconds(30));
-        return r.Ok && r.Output.Length > 0 ? r.Output : null;
+        var secret = r.Stdout.TrimEnd('\r', '\n');
+        return r.Ok && secret.Length > 0 ? secret : null;
     }
 
     public async Task ForgetAsync(string sn, string token)

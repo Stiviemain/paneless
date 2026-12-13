@@ -496,15 +496,5 @@ public sealed partial class ScriptsViewModel : ObservableObject
     void SetRunStatus(string text, StatusKind kind = StatusKind.Info) { RunStatus = text; RunStatusBrush = Theme.For(kind); }
 
     [RelayCommand]
-    void OpenOutputFolder()
-    {
-        Directory.CreateDirectory(OutputFolder);
-        try
-        {
-            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{OutputFolder}\"") { UseShellExecute = false });
-            else if (OperatingSystem.IsMacOS()) Process.Start("open", OutputFolder);
-            else Process.Start("xdg-open", OutputFolder);
-        }
-        catch (Exception ex) { SetRunStatus(Loc.T("Couldn't open the folder: ") + ex.Message, StatusKind.Error); }
-    }
+    void OpenOutputFolder() => Paneless.App.Reveal.Folder(OutputFolder);
 }

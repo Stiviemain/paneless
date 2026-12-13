@@ -42,16 +42,70 @@ public sealed record TransferProgress(
 /// <summary>Pure file-manager path, transfer-planning, validation, and formatting helpers for Android storage.</summary>
 public static class DeviceFileOps
 {
-    /// <summary>Normalizes a POSIX remote path (forward slashes, no duplicates, leading slash, no trailing slash except "/").</summary>
+    static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    /// <summary>Normalizes a POSIX remote path (forward slashes, collapses '.' and '..', leading slash, no trailing slash except "/").</summary>
     public static string NormalizeRemotePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return "/sdcard";
         var s = path.Trim().Replace('\\', '/');
-        while (s.Contains("//", StringComparison.Ordinal))
-            s = s.Replace("//", "/", StringComparison.Ordinal);
-        if (!s.StartsWith('/')) s = "/" + s;
-        if (s.Length > 1) s = s.TrimEnd('/');
-        return s.Length == 0 ? "/" : s;
+        var stack = new List<string>();
+        foreach (var part in s.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".") continue;
+            if (part == "..")
+            {
+                if (stack.Count > 0) stack.RemoveAt(stack.Count - 1);
+                continue;
+            }
+            stack.Add(part);
+        }
+        return stack.Count == 0 ? "/" : "/" + string.Join('/', stack);
+    }
+
+    /// <summary>Resolves a single untrusted remote file/folder name strictly inside <paramref name="rootDir"/>,
+    /// rejecting traversal segments, path separators, rooted paths, control chars, and Windows reserved device names.</summary>
+    public static bool TryResolveSafeLocalPath(string rootDir, string? segment, out string resolvedPath)
+    {
+        resolvedPath = "";
+        if (string.IsNullOrWhiteSpace(rootDir) || string.IsNullOrWhiteSpace(segment)) return false;
+
+        var clean = segment.Trim();
+        if (clean is "." or "..") return false;
+        if (clean.IndexOfAny(['/', '\\', ':', '\0']) >= 0) return false;
+        if (Path.IsPathRooted(clean)) return false;
+        if (clean.EndsWith('.') || clean.EndsWith(' ')) return false;
+
+        var invalid = Path.GetInvalidFileNameChars();
+        foreach (var c in clean)
+        {
+            if (c < 0x20 || Array.IndexOf(invalid, c) >= 0) return false;
+        }
+
+        var dot = clean.IndexOf('.');
+        var stem = dot >= 0 ? clean[..dot] : clean;
+        if (ReservedWindowsNames.Contains(stem)) return false;
+
+        try
+        {
+            var rootFull = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                           + Path.DirectorySeparatorChar;
+            var candidate = Path.GetFullPath(Path.Combine(rootFull, clean));
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!candidate.StartsWith(rootFull, cmp) || candidate.Length <= rootFull.Length)
+                return false;
+            resolvedPath = candidate;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>Joins a remote directory path and a child name into a normalized remote path.</summary>

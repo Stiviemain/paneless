@@ -6,6 +6,16 @@ namespace Paneless.Core;
 /// screen of the device), can have its own shortcut, and remembers its window.</summary>
 public sealed class RemoteApp
 {
+    public static bool IsValidId(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 64) return false;
+        foreach (var c in id)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '_' or '-')) return false;
+        }
+        return true;
+    }
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];
     /// <summary>The device's id (its serial number), so it survives IP and port changes.</summary>
     public string DeviceId { get; set; } = "";
@@ -186,8 +196,8 @@ public sealed partial class AdbClient
         try
         {
             if (!force) lock (_helperPushed) if (_helperPushed.Contains(serial)) return true;
-            var local = Path.Combine(Path.GetTempPath(), "paneless", "paneless-helper.jar");
-            Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+            AppPaths.EnsurePrivateDirectory(AppPaths.CacheDir);
+            var local = Path.Combine(AppPaths.CacheDir, "paneless-helper.jar");
             using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("Paneless.Core.paneless-helper.jar"))
             {
                 if (res == null) return false;
@@ -196,6 +206,7 @@ public sealed partial class AdbClient
             }
             var r = await RunAsync(TimeSpan.FromSeconds(20), "-s", serial, "push", local, HelperRemote);
             if (!r.Ok) return false;
+            try { await ShellAsync(serial, "chmod 0444 " + HelperRemote, TimeSpan.FromSeconds(5)); } catch { }
             lock (_helperPushed) _helperPushed.Add(serial);
             return true;
         }

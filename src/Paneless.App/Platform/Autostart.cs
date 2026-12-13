@@ -10,7 +10,17 @@ public static class Autostart
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string ValueName = "Paneless";
 
-    public static bool IsSupported => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+    public static bool IsSupported => OperatingSystem.IsLinux() || (OperatingSystem.IsWindows() && !AppPaths.IsWindowsPackaged);
+
+    public static void OpenWindowsStartupSettings()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true });
+        }
+        catch { }
+    }
 
     static string LinuxDesktopFile
     {
@@ -30,6 +40,7 @@ public static class Autostart
         {
             if (OperatingSystem.IsWindows())
             {
+                if (AppPaths.IsWindowsPackaged) return false;
                 try
                 {
                     using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey);
@@ -47,6 +58,7 @@ public static class Autostart
     {
         if (OperatingSystem.IsWindows())
         {
+            if (AppPaths.IsWindowsPackaged) return false;
             try
             {
                 using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey);

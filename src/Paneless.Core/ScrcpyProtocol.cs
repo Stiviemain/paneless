@@ -15,7 +15,8 @@ public sealed record ScrcpyServerLaunchOptions(
     bool PcKeyboardOnly = false,
     bool KeepActive = true,
     bool FlexDisplay = true,
-    string ServerVersion = ScrcpyProtocol.DefaultServerVersion);
+    string ServerVersion = ScrcpyProtocol.DefaultServerVersion,
+    string RemoteServerJarPath = ScrcpyProtocol.RemoteServerJarPath);
 
 /// <summary>Parsed 12-byte scrcpy stream frame header (or session metadata marker).</summary>
 public readonly record struct ScrcpyPacketHeader(
@@ -32,6 +33,21 @@ public static class ScrcpyProtocol
 {
     public const string DefaultServerVersion = "5.0.1";
     public const string RemoteServerJarPath = "/data/local/tmp/paneless-scrcpy-server.jar";
+    public const int MaxVideoPacketBytes = 16 * 1024 * 1024;
+    public const int MaxAudioPacketBytes = 1 * 1024 * 1024;
+
+    public static bool IsValidServerVersion(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version) || version.Length > 32) return false;
+        var parts = version.Split('.');
+        if (parts.Length < 2) return false;
+        foreach (var p in parts)
+        {
+            if (p.Length == 0) return false;
+            foreach (var c in p) if (!char.IsAsciiDigit(c)) return false;
+        }
+        return true;
+    }
 
     public const int CodecIdH264 = 0x68323634;
     public const int CodecIdOpus = 0x6f707573;
@@ -61,10 +77,15 @@ public static class ScrcpyProtocol
     /// <summary>Builds the exact POSIX shell command to launch <c>scrcpy-server</c> via <c>app_process</c>.</summary>
     public static string BuildServerLaunchCommand(ScrcpyServerLaunchOptions o)
     {
+        if (!IsValidServerVersion(o.ServerVersion))
+            throw new ArgumentException("Invalid scrcpy server version.", nameof(o));
+        if (string.IsNullOrWhiteSpace(o.RemoteServerJarPath)
+            || o.RemoteServerJarPath.Any(ch => char.IsWhiteSpace(ch) || ch is '\'' or '"' or ';' or '&' or '|' or '$' or '`'))
+            throw new ArgumentException("Invalid remote scrcpy server jar path.", nameof(o));
         var scidHex = (o.Scid & 0x7FFF_FFFFu).ToString("x8", CultureInfo.InvariantCulture);
         var parts = new List<string>
         {
-            $"CLASSPATH={RemoteServerJarPath}",
+            $"CLASSPATH={o.RemoteServerJarPath}",
             "app_process",
             "/",
             "com.genymobile.scrcpy.Server",
@@ -135,6 +156,9 @@ public static class ScrcpyProtocol
                 PayloadSize: 0);
         }
 
+        if (word3 < 0)
+            throw new InvalidDataException($"Negative scrcpy packet length: {word3}");
+
         var isConfig = (ptsFlags & PacketFlagConfig) != 0;
         var isKeyFrame = (ptsFlags & PacketFlagKeyFrame) != 0;
         var ptsUs = (long)(ptsFlags & PtsMask);
@@ -145,7 +169,7 @@ public static class ScrcpyProtocol
             PtsUs: ptsUs,
             Width: 0,
             Height: 0,
-            PayloadSize: Math.Max(0, word3));
+            PayloadSize: word3);
     }
 
     public static byte[] EncodeInjectKeycode(byte action, int keycode, int repeat, int metastate)

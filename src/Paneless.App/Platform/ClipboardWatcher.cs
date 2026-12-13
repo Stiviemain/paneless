@@ -51,8 +51,8 @@ public sealed class ClipboardWatcher : IDisposable
         OperatingSystem.IsWindows() ? WinClipboard.ReadUnicodeText() :
         OperatingSystem.IsLinux() ? LinuxClipboard.ReadText() : null;
 
-    public static bool SetText(string text) =>
-        OperatingSystem.IsWindows() ? WinClipboard.WriteUnicodeText(text) :
+    public static bool SetText(string text, bool sensitive = false) =>
+        OperatingSystem.IsWindows() ? WinClipboard.WriteUnicodeText(text, sensitive) :
         OperatingSystem.IsLinux() && LinuxClipboard.WriteText(text);
 
     public void Dispose()
@@ -94,10 +94,13 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
     struct MSG { public nint hwnd; public uint message; public nuint wParam; public nint lParam; public uint time; public int x; public int y; }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassEx(ref WNDCLASSEX wc);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool UnregisterClass(string cls, nint hInstance);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint CreateWindowEx(int ex, string cls, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint param);
     [DllImport("user32.dll")] static extern bool DestroyWindow(nint hwnd);
     [DllImport("user32.dll")] static extern nint DefWindowProc(nint hwnd, uint msg, nuint wParam, nint lParam);
     [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern nint DispatchMessage(ref MSG msg);
     [DllImport("user32.dll")] static extern bool PostMessage(nint hwnd, uint msg, nuint wParam, nint lParam);
     [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(nint hwnd);
     [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(nint hwnd);
@@ -107,7 +110,9 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll")] static extern nint GetClipboardData(uint format);
     [DllImport("user32.dll")] static extern nint SetClipboardData(uint format, nint hMem);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
     [DllImport("kernel32.dll")] static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [DllImport("kernel32.dll")] static extern nuint GlobalSize(nint hMem);
     [DllImport("kernel32.dll")] static extern nint GlobalLock(nint hMem);
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(nint hMem);
     [DllImport("kernel32.dll")] static extern nint GlobalFree(nint hMem);
@@ -115,6 +120,10 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
 
     const uint WM_CLIPBOARDUPDATE = 0x031D, WM_CLOSE = 0x0010, CF_UNICODETEXT = 13, GMEM_MOVEABLE = 0x0002;
     const int MAX_CHARS = 256 * 1024;
+    static readonly uint FmtExcludeMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    static readonly uint FmtClipboardHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    static readonly uint FmtCloudClipboard = RegisterClipboardFormat("CanUploadToCloudClipboard");
+    static readonly uint FmtViewerIgnore = RegisterClipboardFormat("Clipboard Viewer Ignore");
 
     nint _hwnd;
     Thread? _thread;
@@ -139,20 +148,22 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
         };
         if (RegisterClassEx(ref wc) == 0) return;
         _hwnd = CreateWindowEx(0, cls, "Paneless clipboard", 0, 0, 0, 0, 0, -3 /* HWND_MESSAGE */, 0, wc.hInstance, 0);
-        if (_hwnd == 0) return;
+        if (_hwnd == 0) { UnregisterClass(cls, wc.hInstance); return; }
         AddClipboardFormatListener(_hwnd);
         try
         {
             while (GetMessage(out var msg, 0, 0, 0) > 0)
             {
                 if (msg.message == WM_CLOSE) break;
-                DefWindowProc(msg.hwnd, msg.message, msg.wParam, msg.lParam);
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
             }
         }
         finally
         {
             RemoveClipboardFormatListener(_hwnd);
             DestroyWindow(_hwnd);
+            UnregisterClass(cls, wc.hInstance);
             _hwnd = 0;
             GC.KeepAlive(proc);
         }
@@ -169,6 +180,38 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
         return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
+    static bool IsClipboardDwordZero(uint format)
+    {
+        if (format == 0 || !IsClipboardFormatAvailable(format)) return false;
+        var h = GetClipboardData(format);
+        if (h == 0 || GlobalSize(h) < 4) return false;
+        var ptr = GlobalLock(h);
+        if (ptr == 0) return false;
+        try { return Marshal.ReadInt32(ptr) == 0; }
+        finally { GlobalUnlock(h); }
+    }
+
+    static bool IsSensitiveClipboardOpen()
+    {
+        if (FmtExcludeMonitor != 0 && IsClipboardFormatAvailable(FmtExcludeMonitor)) return true;
+        if (FmtViewerIgnore != 0 && IsClipboardFormatAvailable(FmtViewerIgnore)) return true;
+        if (IsClipboardDwordZero(FmtClipboardHistory)) return true;
+        if (IsClipboardDwordZero(FmtCloudClipboard)) return true;
+        return false;
+    }
+
+    static void SetDwordFormat(uint format, int value)
+    {
+        if (format == 0) return;
+        var h = GlobalAlloc(GMEM_MOVEABLE, 4);
+        if (h == 0) return;
+        var ptr = GlobalLock(h);
+        if (ptr == 0) { GlobalFree(h); return; }
+        try { Marshal.WriteInt32(ptr, value); }
+        finally { GlobalUnlock(h); }
+        if (SetClipboardData(format, h) == 0) GlobalFree(h);
+    }
+
     public static string? ReadUnicodeText()
     {
         if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return null;
@@ -178,6 +221,7 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
             {
                 try
                 {
+                    if (IsSensitiveClipboardOpen()) return null;
                     var h = GetClipboardData(CF_UNICODETEXT);
                     if (h == 0) return null;
                     var ptr = GlobalLock(h);
@@ -192,7 +236,7 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
         return null;
     }
 
-    public static bool WriteUnicodeText(string text)
+    public static bool WriteUnicodeText(string text, bool sensitive = false)
     {
         for (var i = 0; i < 4; i++)
         {
@@ -213,6 +257,12 @@ sealed class WinClipboard(Action<string> onChanged) : IDisposable
                     }
                     finally { GlobalUnlock(h); }
                     if (SetClipboardData(CF_UNICODETEXT, h) == 0) { GlobalFree(h); return false; }
+                    if (sensitive)
+                    {
+                        SetDwordFormat(FmtExcludeMonitor, 0);
+                        SetDwordFormat(FmtClipboardHistory, 0);
+                        SetDwordFormat(FmtCloudClipboard, 0);
+                    }
                     return true;
                 }
                 finally { CloseClipboard(); }
@@ -275,10 +325,37 @@ sealed class LinuxClipboard(Action<string> onChanged) : IDisposable
         return null;
     }
 
+    static bool IsSensitiveMimeOffered(Backend kind, string tool)
+    {
+        if (kind == Backend.Xsel) return false;
+        var psi = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        };
+        if (kind == Backend.Wayland) psi.ArgumentList.Add("--list-types");
+        else { psi.ArgumentList.Add("-selection"); psi.ArgumentList.Add("clipboard"); psi.ArgumentList.Add("-t"); psi.ArgumentList.Add("TARGETS"); psi.ArgumentList.Add("-o"); }
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p == null) return false;
+            var readTask = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(1000)) { try { p.Kill(entireProcessTree: true); } catch { } return false; }
+            if (p.ExitCode != 0) return false;
+            var types = readTask.Wait(300) ? readTask.Result : "";
+            return types.Contains("x-kde-passwordManagerHint", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     public static string? ReadText()
     {
         var (kind, tool, _) = Tools.Value;
         if (kind == Backend.None) return null;
+        if (IsSensitiveMimeOffered(kind, tool)) return null;
         var psi = new ProcessStartInfo(tool)
         {
             UseShellExecute = false,

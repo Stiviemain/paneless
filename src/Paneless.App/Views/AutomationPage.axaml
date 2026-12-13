@@ -100,18 +100,19 @@
                           <StackPanel Grid.Column="1" Spacing="6">
                             <Grid ColumnDefinitions="*,6,Auto" IsVisible="{Binding HasPath}">
                               <TextBox Text="{Binding Path}" PlaceholderText="{l:T 'File on this computer'}" />
-                              <Button Grid.Column="2" Content="…" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).BrowseCommand}" CommandParameter="{Binding}" />
+                              <Button Grid.Column="2" Content="…" ToolTip.Tip="{l:T 'Browse…'}" AutomationProperties.Name="{l:T 'Browse…'}"
+                                      Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).BrowseCommand}" CommandParameter="{Binding}" />
                             </Grid>
                             <TextBlock Classes="small" Foreground="{DynamicResource AmberBrush}" Text="{l:T 'This file doesn’t exist (any more).'}" IsVisible="{Binding FileMissing}" />
                             <TextBox Text="{Binding Target}" IsVisible="{Binding HasTarget}" PlaceholderText="{l:T 'Folder on the device (empty: the device’s drop folder)'}" />
                             <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Scripts}" SelectedItem="{Binding Script}" IsVisible="{Binding HasScript}"
                                       PlaceholderText="{l:T 'Choose a script'}" />
-                            <TextBox Text="{Binding Command}" IsVisible="{Binding HasCommand}" FontFamily="Cascadia Mono, Consolas, monospace" PlaceholderText="{l:T 'adb shell …'}" />
+                            <TextBox Text="{Binding Command}" IsVisible="{Binding HasCommand}" FontFamily="Cascadia Mono, Consolas, monospace" PlaceholderText="adb shell …" />
                           </StackPanel>
                           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
-                            <Button Classes="flat" Content="↑" ToolTip.Tip="{l:T 'Move up'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).MoveUpCommand}" CommandParameter="{Binding}" />
-                            <Button Classes="flat" Content="↓" ToolTip.Tip="{l:T 'Move down'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).MoveDownCommand}" CommandParameter="{Binding}" />
-                            <Button Classes="flat" Content="✕" ToolTip.Tip="{l:T 'Remove'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).RemoveStepCommand}" CommandParameter="{Binding}" />
+                            <Button Classes="flat" Content="↑" ToolTip.Tip="{l:T 'Move up'}" AutomationProperties.Name="{l:T 'Move up'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).MoveUpCommand}" CommandParameter="{Binding}" />
+                            <Button Classes="flat" Content="↓" ToolTip.Tip="{l:T 'Move down'}" AutomationProperties.Name="{l:T 'Move down'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).MoveDownCommand}" CommandParameter="{Binding}" />
+                            <Button Classes="flat" Content="✕" ToolTip.Tip="{l:T 'Remove'}" AutomationProperties.Name="{l:T 'Remove'}" Command="{Binding $parent[ItemsControl].((vm:RecipesViewModel)DataContext).RemoveStepCommand}" CommandParameter="{Binding}" />
                           </StackPanel>
                         </Grid>
                       </Border>
@@ -163,7 +164,7 @@
                 <Grid ColumnDefinitions="200,8,*">
                   <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding ActionChoices}" SelectedItem="{Binding Action}" />
                   <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding TargetChoices}" SelectedItem="{Binding TargetChoice}" IsVisible="{Binding ShowTargetChoice}" />
-                  <TextBox Grid.Column="2" Text="{Binding Command}" IsVisible="{Binding ShowCommand}" FontFamily="Cascadia Mono, Consolas, monospace" PlaceholderText="{l:T 'adb shell …'}" />
+                  <TextBox Grid.Column="2" Text="{Binding Command}" IsVisible="{Binding ShowCommand}" FontFamily="Cascadia Mono, Consolas, monospace" PlaceholderText="adb shell …" />
                 </Grid>
               </StackPanel>
 

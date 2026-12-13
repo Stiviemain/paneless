@@ -45,24 +45,75 @@ public static partial class ScriptText
     }
 
     /// <summary>Turns one script line into adb arguments. "adb" in front is optional.
-    /// Everything after "shell" runs on the device, so pipes like "| grep" work on Windows too.</summary>
+    /// Everything after "shell" or "exec-out" runs on the device, so pipes like "| grep" work on Windows too.</summary>
     public static (string[]? Args, string? Error) ToAdbArgs(string line, IReadOnlyDictionary<string, string> values)
     {
         var text = line.StartsWith("adb ", StringComparison.OrdinalIgnoreCase) ? line[4..].TrimStart() : line;
-        if (text.StartsWith("shell", StringComparison.OrdinalIgnoreCase) && (text.Length == 5 || char.IsWhiteSpace(text[5])))
-        {
-            var remote = text[5..].Trim();
-            if (remote.Length == 0) return (null, Text.T("\"adb shell\" needs a command after it (an interactive shell isn't possible here)."));
-            return (["shell", Fill(remote, values, forShell: true)], null);
-        }
         var tokens = Tokenize(text);
         if (tokens.Count == 0) return (null, Text.T("Empty command."));
+
         var first = tokens[0].ToLowerInvariant();
         if (first is "-s" or "-t" or "-d" or "-e" or "-h" or "-p" or "-l")
             return (null, Text.T("Leave out device options like -s: Paneless runs the script on the devices you tick."));
-        if (first is "kill-server" or "start-server" or "connect" or "disconnect" or "pair" or "devices" or "wait-for-device")
+        if (first is "kill-server" or "start-server" or "connect" or "disconnect" or "pair" or "devices" or "wait-for-device"
+            or "forward" or "reverse" or "backup" or "restore" or "root" or "unroot")
             return (null, Text.F("\"adb {0}\" manages Paneless's own connections and can't be used in a script.", first));
-        return (tokens.Select(t => Fill(t, values, forShell: false)).ToArray(), null);
+
+        if (first is "shell" or "exec-out")
+        {
+            // Keep raw tail after the unquoted or quoted subcommand so pipes/redirects work on-device.
+            var afterCmd = text.TrimStart();
+            if (afterCmd.StartsWith('"') || afterCmd.StartsWith('\''))
+            {
+                var q = afterCmd[0];
+                var endQ = afterCmd.IndexOf(q, 1);
+                afterCmd = endQ > 0 ? afterCmd[(endQ + 1)..].Trim() : "";
+            }
+            else if (afterCmd.Length >= tokens[0].Length)
+            {
+                afterCmd = afterCmd[tokens[0].Length..].Trim();
+            }
+            if (afterCmd.Length == 0)
+                return (null, Text.T("\"adb shell\" needs a command after it (an interactive shell isn't possible here)."));
+            return ([first, Fill(afterCmd, values, forShell: true)], null);
+        }
+
+        var filled = tokens.Select(t => Fill(t, values, forShell: false)).ToArray();
+        if (first is "pull" or "push")
+        {
+            var positional = new List<string>();
+            for (var i = 1; i < filled.Length; i++)
+            {
+                if (filled[i] == "-z" && i + 1 < filled.Length) { i++; continue; }
+                if (filled[i].StartsWith('-')) continue;
+                positional.Add(filled[i]);
+            }
+            if (first == "pull" && positional.Count >= 2 && !IsInsideOutputDir(positional[^1]))
+                return (null, Text.T("Scripts can only save pulled files inside Paneless's output folder."));
+            if (first == "push" && positional.Count >= 2)
+            {
+                for (var i = 0; i < positional.Count - 1; i++)
+                {
+                    if (!IsInsideOutputDir(positional[i]))
+                        return (null, Text.T("Scripts can only push local files from inside Paneless's output folder."));
+                }
+            }
+        }
+        return (filled, null);
+    }
+
+    static bool IsInsideOutputDir(string localPath)
+    {
+        if (string.IsNullOrWhiteSpace(localPath) || Path.IsPathRooted(localPath)) return false;
+        try
+        {
+            var root = Path.GetFullPath(ScriptRunner.OutputDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var candidate = Path.GetFullPath(Path.Combine(root, localPath));
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return candidate.StartsWith(root, cmp);
+        }
+        catch { return false; }
     }
 
     static string Fill(string text, IReadOnlyDictionary<string, string> values, bool forShell) =>

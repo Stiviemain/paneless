@@ -9,9 +9,22 @@ public static class Reveal
     {
         try
         {
-            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false });
-            else if (OperatingSystem.IsMacOS()) Process.Start("open", ["-R", path]);
-            else Process.Start("xdg-open", Path.GetDirectoryName(path)!);
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var full = Path.GetFullPath(path);
+            if (OperatingSystem.IsWindows())
+            {
+                if (full.Contains('"')) return;
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{full}\"") { UseShellExecute = false });
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                Process.Start("open", ["-R", "--", full]);
+            }
+            else
+            {
+                var dir = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(dir)) Process.Start("xdg-open", [dir]);
+            }
         }
         catch { /* the status line still says where it is */ }
     }
@@ -20,10 +33,13 @@ public static class Reveal
     {
         try
         {
-            Directory.CreateDirectory(dir);
-            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
-            else if (OperatingSystem.IsMacOS()) Process.Start("open", dir);
-            else Process.Start("xdg-open", dir);
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            var full = Path.GetFullPath(dir);
+            Directory.CreateDirectory(full);
+            if (!Directory.Exists(full)) return;
+            if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+            else if (OperatingSystem.IsMacOS()) Process.Start("open", ["--", full]);
+            else Process.Start("xdg-open", [full]);
         }
         catch { }
     }

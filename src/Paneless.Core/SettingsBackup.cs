@@ -131,7 +131,7 @@ public static class SettingsBackup
     }
 
     /// <summary>Copies all settings fields from <paramref name="source"/> onto <paramref name="target"/> in place.</summary>
-    public static void CopySettings(AppSettings source, AppSettings target)
+    public static void CopySettings(AppSettings source, AppSettings target, bool isFactoryReset = false)
     {
         target.ScreenOff = source.ScreenOff;
         target.Audio = source.Audio;
@@ -147,14 +147,26 @@ public static class SettingsBackup
         target.AutoConnect = source.AutoConnect;
         target.DisconnectInBackground = source.DisconnectInBackground;
         target.CloseToTray = source.CloseToTray;
-        target.UpdateSource = source.UpdateSource ?? "";
+        if (isFactoryReset)
+            target.UpdateSource = source.UpdateSource ?? "";
         target.AutoUpdate = source.AutoUpdate;
         target.BetaUpdates = source.BetaUpdates;
         target.Language = source.Language ?? "";
         target.Theme = source.Theme ?? "";
-        target.AssistantsEnabled = source.AssistantsEnabled;
-        target.AssistantDefaultAccess = source.AssistantDefaultAccess;
-        target.AssistantConfirm = source.AssistantConfirm;
+        if (isFactoryReset)
+        {
+            target.AssistantsEnabled = source.AssistantsEnabled;
+            target.AssistantConfirm = source.AssistantConfirm;
+            target.AssistantDefaultAccess = source.AssistantDefaultAccess;
+        }
+        else
+        {
+            // Never allow an imported backup to silently enable AI control, escalate default access, or disable confirmation prompts.
+            if (!source.AssistantsEnabled) target.AssistantsEnabled = false;
+            if (source.AssistantConfirm) target.AssistantConfirm = true;
+            if (Enum.IsDefined(source.AssistantDefaultAccess) && source.AssistantDefaultAccess < target.AssistantDefaultAccess)
+                target.AssistantDefaultAccess = source.AssistantDefaultAccess;
+        }
         target.WallSeconds = Math.Clamp(source.WallSeconds, 1, 300);
         target.Wall = source.Wall != null ? Clone(source.Wall) : new();
         target.ClipboardSync = source.ClipboardSync;
@@ -187,7 +199,9 @@ public static class SettingsBackup
         if (backup.Scripts != null)
         {
             scripts.Mine.Clear();
-            scripts.Mine.AddRange(Clone(backup.Scripts));
+            var clonedScripts = Clone(backup.Scripts);
+            foreach (var sc in clonedScripts) sc.Confirm = true;
+            scripts.Mine.AddRange(clonedScripts);
             scripts.Save();
         }
 
@@ -254,7 +268,13 @@ public static class SettingsBackup
             if (backup.RemoteApps != null)
             {
                 remoteApps.All.Clear();
-                remoteApps.All.AddRange(Clone(backup.RemoteApps));
+                var clonedApps = Clone(backup.RemoteApps);
+                foreach (var ra in clonedApps)
+                {
+                    if (!RemoteApp.IsValidId(ra.Id)) ra.Id = Guid.NewGuid().ToString("N")[..12];
+                    ra.Shortcuts.Clear();
+                }
+                remoteApps.All.AddRange(clonedApps);
                 remoteApps.Save();
             }
         }
@@ -274,7 +294,7 @@ public static class SettingsBackup
         RemoteAppStore remoteApps,
         string? remoteAppIconDir = null)
     {
-        CopySettings(new AppSettings(), data.Settings);
+        CopySettings(new AppSettings(), data.Settings, isFactoryReset: true);
         data.SaveSettings();
 
         data.Known.Clear();

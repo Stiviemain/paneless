@@ -16,11 +16,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Fast on-device file browser, JPEG/video thumbnail generator, chunked binary transfer,
@@ -28,6 +32,7 @@ import java.util.Locale;
  */
 public final class FilesModule {
     private static final int MAX_CHUNK = 4 * 1024 * 1024;
+    private static final long MAX_WRITE_OFFSET = 16L * 1024L * 1024L * 1024L;
 
     private final DaemonServer server;
     private final Object watchLock = new Object();
@@ -62,7 +67,10 @@ public final class FilesModule {
         String sort = req.optString("sort", "name");
         int limit = Math.max(10, Math.min(2000, req.optInt("limit", 500)));
 
-        File dir = new File(path);
+        File dir = resolveAllowedFile(path, true);
+        if (dir == null) {
+            return DaemonServer.Result.fail("Access denied outside user storage: " + path);
+        }
         if (!dir.exists() || !dir.isDirectory()) {
             return DaemonServer.Result.fail("Folder not found: " + path);
         }
@@ -94,10 +102,12 @@ public final class FilesModule {
         int count = Math.min(list.size(), limit);
         for (int i = 0; i < count; i++) {
             File f = list.get(i);
+            boolean symlink = Files.isSymbolicLink(f.toPath());
             JSONObject o = new JSONObject();
             o.put("name", f.getName());
             o.put("path", f.getAbsolutePath());
             o.put("isDir", f.isDirectory());
+            o.put("isSymlink", symlink);
             o.put("size", f.isDirectory() ? 0 : f.length());
             o.put("modifiedMs", f.lastModified());
             o.put("kind", kindOf(f));
@@ -114,7 +124,10 @@ public final class FilesModule {
     private DaemonServer.Result handleThumb(JSONObject req) throws Exception {
         String path = req.optString("path", "");
         int maxSize = Math.max(48, Math.min(640, req.optInt("maxSize", 240)));
-        File file = new File(path);
+        File file = resolveAllowedFile(path, true);
+        if (file == null) {
+            return DaemonServer.Result.fail("Access denied outside user storage: " + path);
+        }
         if (!file.exists() || !file.isFile()) {
             return DaemonServer.Result.fail("File not found: " + path);
         }
@@ -202,7 +215,8 @@ public final class FilesModule {
         long offset = Math.max(0, req.optLong("offset", 0));
         int length = Math.max(1, Math.min(MAX_CHUNK, req.optInt("length", 1024 * 1024)));
 
-        File file = new File(path);
+        File file = resolveAllowedFile(path, true);
+        if (file == null) return DaemonServer.Result.fail("Access denied outside user storage: " + path);
         if (!file.exists() || !file.isFile()) return DaemonServer.Result.fail("File not found: " + path);
         long total = file.length();
         if (offset >= total) {
@@ -235,9 +249,15 @@ public final class FilesModule {
 
     private DaemonServer.Result handleWrite(JSONObject req, byte[] bin) throws Exception {
         String path = req.optString("path", "");
-        long offset = Math.max(0, req.optLong("offset", 0));
+        long offset = req.optLong("offset", 0);
+        if (offset < 0 || offset > MAX_WRITE_OFFSET) {
+            return DaemonServer.Result.fail("Invalid write offset.");
+        }
         boolean truncate = req.optBoolean("truncate", offset == 0);
-        File file = new File(path);
+        File file = resolveAllowedFile(path, false);
+        if (file == null) {
+            return DaemonServer.Result.fail("Access denied outside user storage: " + path);
+        }
         File parent = file.getParentFile();
         if (parent != null && !parent.exists()) parent.mkdirs();
 
@@ -247,6 +267,7 @@ public final class FilesModule {
             }
         } else {
             try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
+                if (truncate) raf.setLength(0);
                 raf.seek(offset);
                 if (bin != null && bin.length > 0) raf.write(bin);
             }
@@ -259,14 +280,15 @@ public final class FilesModule {
 
     private DaemonServer.Result handleDelete(JSONObject req) throws Exception {
         String path = req.optString("path", "");
-        File file = new File(path);
-        if (!file.exists()) return DaemonServer.Result.fail("Not found: " + path);
+        File file = resolveAllowedFile(path, false);
+        if (file == null) return DaemonServer.Result.fail("Access denied outside user storage: " + path);
+        if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return DaemonServer.Result.fail("Not found: " + path);
         if (!deleteRecursive(file)) return DaemonServer.Result.fail("Could not delete: " + path);
         return DaemonServer.Result.ok();
     }
 
     private static boolean deleteRecursive(File f) {
-        if (f.isDirectory()) {
+        if (!Files.isSymbolicLink(f.toPath()) && f.isDirectory()) {
             File[] children = f.listFiles();
             if (children != null) {
                 for (File c : children) deleteRecursive(c);
@@ -277,9 +299,66 @@ public final class FilesModule {
 
     private DaemonServer.Result handleMkdir(JSONObject req) throws Exception {
         String path = req.optString("path", "");
-        File dir = new File(path);
+        File dir = resolveAllowedFile(path, false);
+        if (dir == null) return DaemonServer.Result.fail("Access denied outside user storage: " + path);
         if (!dir.exists() && !dir.mkdirs()) return DaemonServer.Result.fail("Could not create folder: " + path);
         return DaemonServer.Result.ok();
+    }
+
+    private static List<String> allowedStorageRoots() {
+        Set<String> roots = new LinkedHashSet<>();
+        for (String candidate : new String[]{"/sdcard", "/storage/emulated/0"}) {
+            try {
+                File f = new File(candidate);
+                if (f.exists()) roots.add(f.getCanonicalPath());
+            } catch (Throwable ignored) { }
+        }
+        try {
+            File storage = new File("/storage");
+            File[] children = storage.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    String n = c.getName();
+                    if ("emulated".equals(n) || "self".equals(n)) continue;
+                    if (c.isDirectory()) roots.add(c.getCanonicalPath());
+                }
+            }
+        } catch (Throwable ignored) { }
+        return new ArrayList<>(roots);
+    }
+
+    private static File resolveAllowedFile(String rawPath, boolean allowRoot) {
+        if (rawPath == null || rawPath.isEmpty() || rawPath.indexOf('\0') >= 0) return null;
+        try {
+            File cur = new File(rawPath).getAbsoluteFile();
+            List<String> missing = new ArrayList<>();
+            while (cur != null && !cur.exists() && !Files.isSymbolicLink(cur.toPath())) {
+                String name = cur.getName();
+                if (name.isEmpty() || ".".equals(name) || "..".equals(name)) return null;
+                missing.add(name);
+                cur = cur.getParentFile();
+            }
+            if (cur == null) return null;
+            File resolved = cur.getCanonicalFile();
+            Collections.reverse(missing);
+            for (String seg : missing) {
+                if (seg.indexOf('/') >= 0 || seg.indexOf('\\') >= 0 || seg.indexOf('\0') >= 0) return null;
+                resolved = new File(resolved, seg);
+            }
+
+            String canon = resolved.getCanonicalPath();
+            for (String root : allowedStorageRoots()) {
+                if (canon.equals(root)) {
+                    return allowRoot ? resolved : null;
+                }
+                if (canon.startsWith(root + File.separator)) {
+                    return resolved;
+                }
+            }
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void startMediaWatch() {

@@ -93,7 +93,23 @@ public static class InventoryExport
 
     public static string Csv(IEnumerable<(DeviceInventory D, string Group)> rows)
     {
-        static string Q(string s) => s.IndexOfAny([',', '"', '\n', ';']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+        static string SafeCell(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s;
+            var trimmed = s.TrimStart();
+            if (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@' || s[0] is '\t' or '\r')
+            {
+                if (trimmed[0] is '-' or '+' && double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                    return s;
+                return "'" + s;
+            }
+            return s;
+        }
+        static string Q(string s)
+        {
+            var safe = SafeCell(s);
+            return safe.IndexOfAny([',', '"', '\n', '\r', ';']) >= 0 ? "\"" + safe.Replace("\"", "\"\"") + "\"" : safe;
+        }
         var sb = new StringBuilder();
         sb.AppendLine(string.Join(',', Columns.Select(Q)));
         foreach (var (d, g) in rows) sb.AppendLine(string.Join(',', Row(d, g).Select(Q)));

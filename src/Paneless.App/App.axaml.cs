@@ -2,9 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+#if DEBUG
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
+#endif
+using Avalonia.Threading;
 using Paneless.App.ViewModels;
 using Paneless.App.Views;
 using Paneless.Core;
@@ -44,8 +46,10 @@ public partial class App : Application
         {
             var args = desktop.Args ?? [];
             var demo = args.Contains("--demo");
+#if DEBUG
             var snapshot = ArgAfter(args, "--snapshot");
             var view = ArgAfter(args, "--snapshot-view") ?? "main";
+#endif
 
             var services = new AppServices(demo);
             // Language and theme first: every window reads its texts and colours while it's built.
@@ -77,7 +81,11 @@ public partial class App : Application
                                 : openMirror != null ? "mirror " + openMirror
                                 : "show";
             // One Paneless per user: a second start brings the first one forward (or has it open the remote app/mirror).
+#if DEBUG
             if (snapshot == null && !demo && !SingleInstance.TryClaim(instanceMessage))
+#else
+            if (!demo && !SingleInstance.TryClaim(instanceMessage))
+#endif
             {
                 desktop.Shutdown();
                 base.OnFrameworkInitializationCompleted();
@@ -89,13 +97,19 @@ public partial class App : Application
             var window = new MainWindow(services)
             {
                 DataContext = vm,
+#if DEBUG
                 SuppressAutoOnboarding = demo || snapshot != null || args.Contains("--tray") || openApp != null || openMirror != null || openScreen != null,
+#else
+                SuppressAutoOnboarding = demo || args.Contains("--tray") || openApp != null || openMirror != null || openScreen != null,
+#endif
             };
             desktop.MainWindow = window;
 
+#if DEBUG
             if (snapshot != null)
                 window.Opened += async (_, _) => await SnapshotAsync(desktop, window, services, view, snapshot);
             else
+#endif
             {
                 SetUpTray(desktop, window, vm, services);
                 // Started with Windows, or by a shortcut: stay in the notification area (once, so clicking the
@@ -137,23 +151,26 @@ public partial class App : Application
                         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
                         window.Activate();
                     }));
-                    // Updates from GitHub Releases: shortly after start-up, then every 6 hours.
-                    EventHandler? startUpdates = null;
-                    startUpdates = async (_, _) =>
+                    if (!AppPaths.IsWindowsPackaged)
                     {
-                        window.Opened -= startUpdates;
-                        await Task.Delay(TimeSpan.FromSeconds(20));
-                        while (true)
+                        // Updates from GitHub Releases: shortly after start-up, then every 6 hours.
+                        EventHandler? startUpdates = null;
+                        startUpdates = async (_, _) =>
                         {
-                            if (services.Data.Settings.AutoUpdate)
+                            window.Opened -= startUpdates;
+                            await Task.Delay(TimeSpan.FromSeconds(20));
+                            while (true)
                             {
-                                var check = await Updates.CheckAsync(services, interactive: false);
-                                if (check.Downloaded) vm.Report(check.Message, StatusKind.Ok);
+                                if (services.Data.Settings.AutoUpdate)
+                                {
+                                    var check = await Updates.CheckAsync(services, interactive: false);
+                                    if (check.Downloaded) vm.Report(check.Message, StatusKind.Ok);
+                                }
+                                await Task.Delay(TimeSpan.FromHours(6));
                             }
-                            await Task.Delay(TimeSpan.FromHours(6));
-                        }
-                    };
-                    window.Opened += startUpdates;
+                        };
+                        window.Opened += startUpdates;
+                    }
                 }
             }
         }
@@ -228,6 +245,7 @@ public partial class App : Application
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
 
+#if DEBUG
     /// <summary>Testing aid: docks a toolbar to a stand-in window (no device involved) and reports where it ends up.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     static async Task DockTestAsync(MainWindow main, string path)
@@ -363,6 +381,7 @@ public partial class App : Application
                 {
                     using var ws = new System.Net.WebSockets.ClientWebSocket();
                     ws.Options.Proxy = null;
+                    ws.Options.SetRequestHeader("Origin", bridge.BaseUrl);
                     await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{bridge.Port}/ws/session?kind=app&id={Uri.EscapeDataString(appId)}&token={tm.Groups[1].Value}"), pCts.Token);
                     var wsBuf = new byte[4096];
                     var gotDemoMeta = false;
@@ -660,4 +679,5 @@ public partial class App : Application
             $"adb={s.Tools?.Adb}\nscrcpy={s.Tools?.Scrcpy}\nversion={AppServices.Version}\nbase={AppContext.BaseDirectory}\n");
         desktop.Shutdown();
     }
+#endif
 }

@@ -26,6 +26,7 @@ public static class MouseRouter
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("user32.dll")] static extern int GetMessage(out Msg msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg, nint hwnd, uint min, uint max, uint remove);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern nint GetModuleHandle(string? name);
@@ -52,16 +53,22 @@ public static class MouseRouter
                 await foreach (var (handler, e) in Queue.Reader.ReadAllAsync())
                     try { handler(e); } catch { }
             });
-            if (_thread != null) return;
-            var ready = new ManualResetEventSlim();
+            if (_thread != null && _thread.IsAlive) return;
+            using var ready = new ManualResetEventSlim();
             _thread = new Thread(() =>
             {
                 _threadId = GetCurrentThreadId();
-                _proc = Callback;
-                var hook = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(null), 0);
-                ready.Set();
-                while (GetMessage(out _, 0, 0, 0) > 0) { }
-                UnhookWindowsHookEx(hook);
+                PeekMessage(out _, 0, 0, 0, 0);
+                HookProc proc = Callback;
+                _proc = proc;
+                var hook = SetWindowsHookEx(WH_MOUSE_LL, proc, GetModuleHandle(null), 0);
+                try { ready.Set(); } catch (ObjectDisposedException) { }
+                if (hook != 0)
+                {
+                    while (GetMessage(out _, 0, 0, 0) > 0) { }
+                    UnhookWindowsHookEx(hook);
+                }
+                GC.KeepAlive(proc);
             }) { IsBackground = true, Name = "Paneless mouse hook" };
             _thread.Start();
             ready.Wait(2000);
@@ -72,12 +79,18 @@ public static class MouseRouter
     {
         Watchers.TryRemove(window, out _);
         if (!Watchers.IsEmpty) return;
+        Thread? thread;
+        uint threadId;
         lock (Gate)
         {
             if (_thread == null) return;
-            PostThreadMessage(_threadId, WM_QUIT, 0, 0);
+            thread = _thread;
+            threadId = _threadId;
             _thread = null;
+            _proc = null;
         }
+        PostThreadMessage(threadId, WM_QUIT, 0, 0);
+        thread.Join(1000);
     }
 
     static nint Callback(int code, nint wParam, nint lParam)

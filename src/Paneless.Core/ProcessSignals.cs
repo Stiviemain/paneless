@@ -7,9 +7,13 @@ namespace Paneless.Core;
 /// (Windows: attach to the program's own hidden console and send the signal there; Unix: send SIGINT.)</summary>
 public static class ProcessSignals
 {
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(nint handler, bool add);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint group);
     [DllImport("libc", SetLastError = true)] static extern int kill(int pid, int sig);
 

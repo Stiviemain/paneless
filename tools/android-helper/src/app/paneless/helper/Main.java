@@ -3,9 +3,12 @@ package app.paneless.helper;
 import android.content.Context;
 import android.os.Looper;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Paneless' on-device helper, started like scrcpy's server:
@@ -51,6 +54,18 @@ public final class Main {
             System.exit(0);
         } else if ("daemon".equals(args[0]) && args.length >= 2) {
             try {
+                String authToken = null;
+                for (int i = 2; i < args.length; i++) {
+                    if ("--auth-stdin".equals(args[i])) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                        String line = br.readLine();
+                        authToken = line != null ? line.trim() : "";
+                        if (authToken.isEmpty()) {
+                            System.err.println("missing daemon auth token on stdin");
+                            System.exit(2);
+                        }
+                    }
+                }
                 DaemonServer server = new DaemonServer(ctx);
                 registerSafe("apps", () -> apps.register(server));
                 UiModule[] uiHolder = new UiModule[1];
@@ -63,7 +78,7 @@ public final class Main {
                 registerSafe("telemetry", () -> new TelemetryModule(server).register(server));
                 registerSafe("utils", () -> new DeviceUtilsModule(server).register(server));
                 registerSafe("controls", () -> new ControlsModule(server, uiHolder[0], screenHolder[0]).register(server));
-                server.run(args[1]);
+                server.run(args[1], authToken);
                 System.exit(0);
             } catch (Throwable t) {
                 t.printStackTrace(System.err);

@@ -42,27 +42,27 @@
             <Grid ColumnDefinitions="*,18,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Dark mode'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding DarkMode}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding DarkMode}" AutomationProperties.Name="{l:T 'Dark mode'}" />
               </Grid>
               <Grid Grid.Column="2" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Do not disturb'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Dnd}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Dnd}" AutomationProperties.Name="{l:T 'Do not disturb'}" />
               </Grid>
               <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Auto-rotate'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding AutoRotate}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding AutoRotate}" AutomationProperties.Name="{l:T 'Auto-rotate'}" />
               </Grid>
               <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Auto-brightness'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding AutoBrightness}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding AutoBrightness}" AutomationProperties.Name="{l:T 'Auto-brightness'}" />
               </Grid>
               <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Wi-Fi'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Wifi}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Wifi}" AutomationProperties.Name="{l:T 'Wi-Fi'}" />
               </Grid>
               <Grid Grid.Row="2" Grid.Column="2" ColumnDefinitions="*,Auto">
                 <TextBlock Text="{l:T 'Bluetooth'}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Bluetooth}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" Margin="8,0,0,0" IsChecked="{Binding Bluetooth}" AutomationProperties.Name="{l:T 'Bluetooth'}" />
               </Grid>
             </Grid>
           </StackPanel>

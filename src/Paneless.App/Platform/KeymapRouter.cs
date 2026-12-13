@@ -23,6 +23,7 @@ public static class KeymapRouter
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("user32.dll")] static extern int GetMessage(out Msg msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg, nint hwnd, uint min, uint max, uint remove);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern nint GetModuleHandle(string? name);
@@ -86,16 +87,22 @@ public static class KeymapRouter
         lock (Gate)
         {
             _pump ??= Task.Run(PumpAsync);
-            if (_thread != null) return;
-            var ready = new ManualResetEventSlim();
+            if (_thread != null && _thread.IsAlive) return;
+            using var ready = new ManualResetEventSlim();
             _thread = new Thread(() =>
             {
                 _threadId = GetCurrentThreadId();
-                _proc = Callback;
-                var hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
-                ready.Set();
-                while (GetMessage(out _, 0, 0, 0) > 0) { }   // a hook needs a message loop on its thread
-                UnhookWindowsHookEx(hook);
+                PeekMessage(out _, 0, 0, 0, 0);
+                HookProc proc = Callback;
+                _proc = proc;
+                var hook = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+                try { ready.Set(); } catch (ObjectDisposedException) { }
+                if (hook != 0)
+                {
+                    while (GetMessage(out _, 0, 0, 0) > 0) { }   // a hook needs a message loop on its thread
+                    UnhookWindowsHookEx(hook);
+                }
+                GC.KeepAlive(proc);
             }) { IsBackground = true, Name = "Paneless keyboard hook" };
             _thread.Start();
             ready.Wait(2000);
@@ -104,12 +111,18 @@ public static class KeymapRouter
 
     static void RemoveHook()
     {
+        Thread? thread;
+        uint threadId;
         lock (Gate)
         {
             if (_thread == null) return;
-            PostThreadMessage(_threadId, WM_QUIT, 0, 0);
+            thread = _thread;
+            threadId = _threadId;
             _thread = null;
+            _proc = null;
         }
+        PostThreadMessage(threadId, WM_QUIT, 0, 0);
+        thread.Join(1000);
     }
 
     static nint Callback(int code, nint wParam, nint lParam)

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -14,7 +15,7 @@ public sealed record HelperFrame(JsonObject Header, byte[] Binary);
 public sealed record HelperResponse(bool Ok, JsonObject Data, byte[] Binary, string? Error);
 
 /// <summary>One file or folder returned by the on-device helper's files_ls command.</summary>
-public sealed record DeviceFileEntry(string Name, string Path, bool IsDir, long Size, DateTime Modified, string Kind);
+public sealed record DeviceFileEntry(string Name, string Path, bool IsDir, long Size, DateTime Modified, string Kind, bool IsSymlink = false);
 
 /// <summary>One running app task on a device display.</summary>
 public sealed record DeviceTask(int TaskId, int DisplayId, string Package, string Activity, string Label, bool Visible);
@@ -138,6 +139,8 @@ public sealed class DeviceHelperClient : IAsyncDisposable
     readonly CancellationTokenSource _cts = new();
     long _nextId;
     int _disposed;
+    int _cleanedUp;
+    readonly Task _readLoopTask;
 
     DeviceHelperClient(string serial, AdbClient? adb, Process? proc, TcpClient? tcp, Stream stream, int port)
     {
@@ -148,7 +151,7 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         _stream = stream;
         _port = port;
         LastUsed = DateTime.UtcNow;
-        _ = ReadLoopAsync();
+        _readLoopTask = ReadLoopAsync();
     }
 
     public string Serial { get; }
@@ -167,13 +170,14 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         if (!await adb.PushHelperAsync(serial))
             throw new InvalidOperationException(Text.T("Couldn't copy the helper to the device."));
 
-        var scid = Random.Shared.Next(1, int.MaxValue);
+        var scid = RandomNumberGenerator.GetInt32(1, int.MaxValue);
         var socketName = $"paneless_{scid:x8}";
+        var authToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         var fwd = await adb.RunAsync("-s", serial, "forward", "tcp:0", "localabstract:" + socketName);
         if (!fwd.Ok || !int.TryParse(fwd.Output.Trim().Split('\n')[0].Trim(), out var port))
             throw new InvalidOperationException(Text.T("Couldn't open a helper connection to the device: ") + fwd.LastLine);
 
-        var cmd = $"CLASSPATH={AdbClient.HelperRemote} app_process / app.paneless.helper.Main daemon {socketName}";
+        var cmd = $"CLASSPATH={AdbClient.HelperRemote} app_process / app.paneless.helper.Main daemon {socketName} --auth-stdin";
         var psi = new ProcessStartInfo(adb.AdbPath)
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -182,15 +186,22 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         foreach (var a in new[] { "-s", serial, "shell", cmd }) psi.ArgumentList.Add(a);
         var proc = Process.Start(psi) ?? throw new InvalidOperationException("Couldn't start adb for helper daemon.");
 
+        try
+        {
+            await proc.StandardInput.WriteLineAsync(authToken);
+            await proc.StandardInput.FlushAsync(ct);
+        }
+        catch { }
+
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var log = new StringBuilder();
         proc.OutputDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
             if (e.Data.StartsWith("READY ", StringComparison.Ordinal)) ready.TrySetResult();
-            lock (log) log.AppendLine(e.Data);
+            lock (log) { if (log.Length < 8192) log.AppendLine(e.Data); }
         };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (log) log.AppendLine(e.Data); };
+        proc.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (log) { if (log.Length < 8192) log.AppendLine(e.Data); } };
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
 
@@ -229,7 +240,7 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         var client = new DeviceHelperClient(serial, adb, proc, tcp, tcp.GetStream(), port);
         try
         {
-            await client.HandshakeAsync(ct);
+            await client.HandshakeAsync(ct, authToken);
             return client;
         }
         catch
@@ -255,9 +266,10 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         }
     }
 
-    async Task HandshakeAsync(CancellationToken ct)
+    async Task HandshakeAsync(CancellationToken ct, string? authToken = null)
     {
-        var ping = await CallAsync("ping", timeout: TimeSpan.FromSeconds(8), ct: ct);
+        var pingArgs = string.IsNullOrEmpty(authToken) ? null : new JsonObject { ["auth"] = authToken };
+        var ping = await CallAsync("ping", pingArgs, timeout: TimeSpan.FromSeconds(8), ct: ct);
         if (!ping.Ok) throw new InvalidOperationException(ping.Error ?? "Helper ping failed.");
         ProtocolVersion = ping.Data["version"]?.GetValue<int>() ?? 0;
         DeviceSdk = ping.Data["sdk"]?.GetValue<int>() ?? 0;
@@ -284,27 +296,44 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         _pending[id] = tcs;
         LastUsed = DateTime.UtcNow;
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
-        linked.CancelAfter(timeout ?? TimeSpan.FromSeconds(15));
-        using var reg = linked.Token.Register(() =>
-        {
-            if (_pending.TryRemove(id, out var p))
-                p.TrySetException(ct.IsCancellationRequested
-                    ? new OperationCanceledException(ct)
-                    : new TimeoutException($"Helper command '{cmd}' timed out."));
-        });
-
+        CancellationTokenSource linked;
         try
         {
-            await _writeLock.WaitAsync(linked.Token);
-            try { await HelperProtocol.WriteFrameAsync(_stream, hdr, binary, linked.Token); }
-            finally { _writeLock.Release(); }
-            return await tcs.Task;
+            linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
         }
-        catch
+        catch (ObjectDisposedException)
         {
             _pending.TryRemove(id, out _);
-            throw;
+            throw new IOException("Helper daemon is disconnected.");
+        }
+        using (linked)
+        {
+            linked.CancelAfter(timeout ?? TimeSpan.FromSeconds(15));
+            using var reg = linked.Token.Register(() =>
+            {
+                if (_pending.TryRemove(id, out var p))
+                    p.TrySetException(ct.IsCancellationRequested
+                        ? new OperationCanceledException(ct)
+                        : new TimeoutException($"Helper command '{cmd}' timed out."));
+            });
+
+            try
+            {
+                await _writeLock.WaitAsync(linked.Token);
+                try { await HelperProtocol.WriteFrameAsync(_stream, hdr, binary, linked.Token); }
+                finally { _writeLock.Release(); }
+                return await tcs.Task;
+            }
+            catch (ObjectDisposedException)
+            {
+                _pending.TryRemove(id, out _);
+                throw new IOException("Helper daemon is disconnected.");
+            }
+            catch
+            {
+                _pending.TryRemove(id, out _);
+                throw;
+            }
         }
     }
 
@@ -426,8 +455,9 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             var size = o["size"]?.GetValue<long>() ?? 0;
             var ms = o["modifiedMs"]?.GetValue<long>() ?? 0;
             var kind = o["kind"]?.ToString() ?? (isDir ? "dir" : "file");
+            var isSymlink = o["isSymlink"]?.GetValue<bool>() == true;
             var mod = ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : DateTime.MinValue;
-            list.Add(new DeviceFileEntry(name, full, isDir, size, mod, kind));
+            list.Add(new DeviceFileEntry(name, full, isDir, size, mod, kind, isSymlink));
         }
         return list;
     }
@@ -649,14 +679,30 @@ public sealed class DeviceHelperClient : IAsyncDisposable
     public async Task<RemoteDownloadPlan> BuildDownloadPlanAsync(
         IEnumerable<DeviceFileEntry> roots, string localDestDir, CancellationToken ct = default)
     {
+        const int maxDownloadDepth = 32;
+        var rootFull = Path.GetFullPath(localDestDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        var pathCmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        string ResolveInside(string parentLocalDir, string entryName)
+        {
+            if (!DeviceFileOps.TryResolveSafeLocalPath(parentLocalDir, entryName, out var candidate)
+                || !candidate.StartsWith(rootFull, pathCmp))
+            {
+                throw new InvalidOperationException(Text.F("Blocked unsafe file name from device: {0}", entryName));
+            }
+            return candidate;
+        }
+
         var localDirs = new List<string>();
         var files = new List<RemoteDownloadFile>();
         var visitedRemote = new HashSet<string>(StringComparer.Ordinal);
         long totalBytes = 0;
 
-        async Task WalkRemoteDirAsync(string remoteDir, string localDir)
+        async Task WalkRemoteDirAsync(string remoteDir, string localDir, int depth)
         {
             ct.ThrowIfCancellationRequested();
+            if (depth > maxDownloadDepth) return;
             var norm = DeviceFileOps.NormalizeRemotePath(remoteDir);
             if (!visitedRemote.Add(norm)) return;
             localDirs.Add(localDir);
@@ -666,10 +712,11 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             foreach (var child in children)
             {
                 ct.ThrowIfCancellationRequested();
-                var childLocal = Path.Combine(localDir, child.Name);
+                if (child.IsSymlink) continue;
+                var childLocal = ResolveInside(localDir, child.Name);
                 if (child.IsDir)
                 {
-                    await WalkRemoteDirAsync(child.Path, childLocal);
+                    await WalkRemoteDirAsync(child.Path, childLocal, depth + 1);
                 }
                 else
                 {
@@ -683,10 +730,11 @@ public sealed class DeviceHelperClient : IAsyncDisposable
         foreach (var root in roots)
         {
             ct.ThrowIfCancellationRequested();
-            var targetPath = Path.Combine(localDestDir, root.Name);
+            if (root.IsSymlink) continue;
+            var targetPath = ResolveInside(localDestDir, root.Name);
             if (root.IsDir)
             {
-                await WalkRemoteDirAsync(root.Path, targetPath);
+                await WalkRemoteDirAsync(root.Path, targetPath, 1);
             }
             else
             {
@@ -989,18 +1037,26 @@ public sealed class DeviceHelperClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        if (Interlocked.Exchange(ref _disposed, 1) == 0 && _tcp?.Connected == true)
         {
+            var acquired = false;
             try
             {
-                if (_tcp?.Connected == true)
+                acquired = await _writeLock.WaitAsync(TimeSpan.FromMilliseconds(300));
+                if (acquired)
                 {
                     using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
                     await HelperProtocol.WriteFrameAsync(_stream, new JsonObject { ["id"] = 0, ["cmd"] = "shutdown" }, null, cts.Token);
                 }
             }
             catch { }
+            finally
+            {
+                if (acquired) try { _writeLock.Release(); } catch { }
+            }
         }
+        if (Interlocked.Exchange(ref _cleanedUp, 1) != 0) return;
+
         try { _cts.Cancel(); } catch { }
         try { _stream.Dispose(); } catch { }
         try { _tcp?.Dispose(); } catch { }
@@ -1010,10 +1066,13 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             try { if (!_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { }
             try { _proc.Dispose(); } catch { }
         }
+        try { await Task.WhenAny(_readLoopTask, Task.Delay(500)); } catch { }
         if (_adb != null && _port > 0)
-            _ = _adb.RunAsync("-s", Serial, "forward", "--remove", $"tcp:{_port}");
-        _writeLock.Dispose();
-        _cts.Dispose();
+        {
+            try { await Task.WhenAny(_adb.RunAsync(TimeSpan.FromSeconds(2), "-s", Serial, "forward", "--remove", $"tcp:{_port}"), Task.Delay(2500)); } catch { }
+        }
+        try { _writeLock.Dispose(); } catch { }
+        try { _cts.Dispose(); } catch { }
     }
 }
 
@@ -1053,6 +1112,7 @@ public sealed class DeviceHelperManager(AdbClient adb) : IAsyncDisposable
             {
                 if (_clients.TryRemove(serial, out var old) && ReferenceEquals(old, client))
                     Disconnected?.Invoke(serial);
+                _ = Task.Run(async () => { try { await client.DisposeAsync(); } catch { } });
             };
             _clients[serial] = client;
             Connected?.Invoke(serial);

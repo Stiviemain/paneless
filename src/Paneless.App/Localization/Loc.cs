@@ -9,6 +9,7 @@ namespace Paneless.App.Localization;
 /// Missing entries simply stay English. The language is chosen once at start-up (Settings › Language).</summary>
 public static class Loc
 {
+    static readonly CultureInfo InitialUiCulture = CultureInfo.CurrentUICulture;
     static Dictionary<string, string> _map = new();
 
     /// <summary>"en", "de" or "fr" (what is actually used).</summary>
@@ -22,18 +23,17 @@ public static class Loc
         ("fr", "Français"),
     ];
 
-    /// <summary>Picks the language: the setting, or Windows' display language when it's "" (automatic).</summary>
+    /// <summary>Picks the language: the setting, or the OS display language when it's "" (automatic).</summary>
     public static void Init(string? setting)
     {
-        var code = string.IsNullOrEmpty(setting) ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : setting;
+        var code = string.IsNullOrEmpty(setting) ? InitialUiCulture.TwoLetterISOLanguageName : setting;
         Language = code is "de" or "fr" ? code : "en";
         _map = Language == "en" ? new() : Load(Language);
-        if (Language != "en")
-        {
-            var culture = CultureInfo.GetCultureInfo(Language);
-            CultureInfo.DefaultThreadCurrentUICulture = culture;
-            CultureInfo.CurrentUICulture = culture;
-        }
+        var culture = !string.IsNullOrEmpty(setting) || Language != "en"
+            ? CultureInfo.GetCultureInfo(Language)
+            : InitialUiCulture;
+        CultureInfo.DefaultThreadCurrentUICulture = culture;
+        CultureInfo.CurrentUICulture = culture;
     }
 
     static Dictionary<string, string> Load(string code)
@@ -58,7 +58,8 @@ public static class Loc
     }
 
     /// <summary>"1 device" / "3 devices", translated. {0} is the number; <paramref name="more"/> fills {1}, {2}…</summary>
-    public static string Count(int n, string one, string many, params object?[] more) => F(n == 1 ? one : many, [n, .. more]);
+    public static string Count(int n, string one, string many, params object?[] more) =>
+        F((n == 1 || (Language == "fr" && n == 0)) ? one : many, [n, .. more]);
 }
 
 /// <summary>XAML: Text="{l:T 'Mirror options'}".</summary>

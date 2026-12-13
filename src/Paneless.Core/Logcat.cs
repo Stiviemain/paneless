@@ -32,9 +32,11 @@ public sealed partial class LogcatSession : IDisposable
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
         var s = new LogcatSession(p);
         p.OutputDataReceived += (_, e) => { if (e.Data != null) s.Line?.Invoke(Parse(e.Data)); };
+        p.ErrorDataReceived += (_, _) => { };
         p.Exited += (_, _) => s.Ended?.Invoke();
         p.Start();
         p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
         return s;
     }
 

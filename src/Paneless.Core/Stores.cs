@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 
 namespace Paneless.Core;
@@ -77,26 +79,79 @@ public sealed class UnlockEntry
 public static class JsonFile
 {
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    static readonly ConcurrentDictionary<string, object> FileLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    static object LockFor(string path) => FileLocks.GetOrAdd(Path.GetFullPath(path), _ => new object());
 
     public static T Load<T>(string name) where T : new()
     {
         var path = Path.Combine(AppPaths.DataDir, name);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new T();
+                // ReadAllText also copes with a byte-order mark (e.g. a file saved by PowerShell or Notepad).
+                return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? new T();
+            }
+            catch (JsonException ex)
+            {
+                PreserveCorruptFile(path, ex);
+                return new T();
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(25 * (attempt + 1));
+            }
+            catch
+            {
+                return new T();
+            }
+        }
+        return new T();
+    }
+
+    static void PreserveCorruptFile(string path, Exception ex)
+    {
         try
         {
-            // ReadAllText also copes with a byte-order mark (e.g. a file saved by PowerShell or Notepad).
-            if (File.Exists(path)) return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? new T();
+            if (File.Exists(path))
+            {
+                var backup = $"{path}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+                File.Move(path, backup, overwrite: true);
+            }
         }
-        catch { /* unreadable: start fresh rather than crash */ }
-        return new T();
+        catch { }
+        try
+        {
+            AppPaths.EnsurePrivateDirectory(AppPaths.LogDir);
+            File.AppendAllText(Path.Combine(AppPaths.LogDir, "errors.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Backed up corrupt settings file '{Path.GetFileName(path)}': {ex.Message}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     public static void Save<T>(string name, T value)
     {
-        Directory.CreateDirectory(AppPaths.DataDir);
+        AppPaths.EnsurePrivateDirectory(AppPaths.DataDir);
         var path = Path.Combine(AppPaths.DataDir, name);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(value, Options));
-        File.Move(tmp, path, overwrite: true);
+        var json = JsonSerializer.Serialize(value, Options);
+        lock (LockFor(path))
+        {
+            var tmp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                var bytes = Encoding.UTF8.GetBytes(json);
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(flushToDisk: true);
+            }
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+                catch { }
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
     }
 }
 

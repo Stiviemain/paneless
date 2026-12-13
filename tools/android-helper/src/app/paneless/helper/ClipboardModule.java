@@ -70,10 +70,16 @@ public final class ClipboardModule {
         return clipboardService;
     }
 
+    private static boolean isSensitiveClip(ClipData clip) {
+        if (clip == null || clip.getDescription() == null) return false;
+        android.os.PersistableBundle extras = clip.getDescription().getExtras();
+        return extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE", false);
+    }
+
     public String getText() throws Exception {
         Object svc = service();
         ClipData clip = invokeGetPrimaryClip(svc);
-        if (clip == null || clip.getItemCount() == 0) return "";
+        if (clip == null || clip.getItemCount() == 0 || isSensitiveClip(clip)) return "";
         CharSequence cs = clip.getItemAt(0).getText();
         return cs != null ? cs.toString() : "";
     }

@@ -27,6 +27,18 @@ public sealed partial class UnlockService(AdbClient adb, DataStore data, ISecret
         data.SaveUnlock();
     }
 
+    /// <summary>Removes every stored unlock code from the OS keyring/vault and clears the unlock store.</summary>
+    public async Task RemoveAllCodesAsync()
+    {
+        foreach (var (sn, u) in data.Unlock.ToList())
+        {
+            try { await vault.ForgetAsync(sn, u.Secret ?? ""); }
+            catch { }
+        }
+        data.Unlock.Clear();
+        data.SaveUnlock();
+    }
+
     void Pause(string sn)
     {
         if (data.Unlock.TryGetValue(sn, out var u)) { u.Enabled = false; data.SaveUnlock(); }

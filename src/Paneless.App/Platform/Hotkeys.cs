@@ -49,6 +49,7 @@ public static class GlobalHotkeys
     [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(nint hwnd, int id);
     [DllImport("user32.dll")] static extern int GetMessage(out Msg msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Msg msg, nint hwnd, uint min, uint max, uint remove);
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
@@ -81,10 +82,14 @@ public static class GlobalHotkeys
                 _thread = new Thread(() =>
                 {
                     _threadId = GetCurrentThreadId();
+                    PeekMessage(out _, 0, 0, 0, 0);
                     Reload();
                     while (GetMessage(out var m, 0, 0, 0) > 0)
                     {
-                        if (m.Message == WM_HOTKEY && Registered.TryGetValue((int)m.WParam, out var id)) Pressed?.Invoke(id);
+                        if (m.Message == WM_HOTKEY && Registered.TryGetValue((int)m.WParam, out var id))
+                        {
+                            try { Pressed?.Invoke(id); } catch { }
+                        }
                         else if (m.Message == WM_APP_RELOAD) Reload();
                     }
                 }) { IsBackground = true, Name = "Paneless hotkeys" };

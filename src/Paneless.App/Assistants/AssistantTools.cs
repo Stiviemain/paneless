@@ -43,7 +43,7 @@ public sealed class AssistantTools
         "screenshot + tap/swipe (using the pixel coordinates of the latest screenshot; never guess coordinates without a recent screenshot).";
 
     sealed record Tool(string Name, string Description, AssistantAccess Level, JsonObject Schema, Func<JsonObject, Task<ToolResult>> Run,
-        bool Changes = false, bool Destructive = false, bool Idempotent = false);
+        bool Changes = false, bool Destructive = false, bool Idempotent = false, bool NoBlanketGrant = false);
 
     readonly AppServices _s;
     readonly MainViewModel _main;
@@ -58,8 +58,8 @@ public sealed class AssistantTools
         Register();
     }
 
-    /// <summary>Set by the app: asks the user (title, message).</summary>
-    public Func<string, string, Task<ConfirmChoice>>? AskAsync { get; set; }
+    /// <summary>Set by the app: asks the user (title, message, allowFor15).</summary>
+    public Func<string, string, bool, Task<ConfirmChoice>>? AskAsync { get; set; }
     /// <summary>The user paused AI access on the AI page.</summary>
     public bool Paused { get; set; }
     public event Action<AssistantActivity>? Activity;
@@ -94,7 +94,9 @@ public sealed class AssistantTools
         catch (RefusedException ex) { result = ToolResult.Text(ex.Message, true); }
         catch (Exception ex) { result = ToolResult.Text("Failed: " + ex.Message, true); }
         var target = args["device"]?.ToString() ?? args["group"]?.ToString() ?? "";
-        var detail = result.Content.FirstOrDefault(c => (string?)c["type"] == "text")?["text"]?.ToString() ?? "(image)";
+        var detail = name == "get_clipboard" && !result.IsError
+            ? "(clipboard text)"
+            : result.Content.FirstOrDefault(c => (string?)c["type"] == "text")?["text"]?.ToString() ?? "(image)";
         Log(new AssistantActivity(DateTime.Now, client, name, target, !result.IsError, detail.Length > 160 ? detail[..160] + "…" : detail));
         return result;
     }
@@ -148,15 +150,17 @@ public sealed class AssistantTools
                 throw new RefusedException($"The user allows only \"{AccessOf(r.GroupId)}\" on {r.Name}; {tool.Name} needs \"{tool.Level}\". They can change it on the AI page in Paneless.");
         if (!tool.Changes || !_s.Data.Settings.AssistantConfirm) return;
         var now = DateTime.Now;
-        var missing = rows.Where(r => !(_grants.TryGetValue(r.GroupId + "|" + tool.Level, out var until) && until > now)).ToList();
+        var missing = tool.NoBlanketGrant
+            ? rows.ToList()
+            : rows.Where(r => !(_grants.TryGetValue(r.GroupId + "|" + tool.Name, out var until) && until > now)).ToList();
         if (missing.Count == 0) return;
         if (AskAsync == null) throw new RefusedException("Paneless couldn't ask the user.");
         var names = string.Join(", ", rows.Select(r => r.Name));
         var who = Client.Value ?? AssistantApps.Friendly(null, null);
-        var choice = await AskAsync(Localization.Loc.F("{0} wants to do something", who), Localization.Loc.F("{0} wants to: {1}\nOn: {2}", who, what, names));
+        var choice = await AskAsync(Localization.Loc.F("{0} wants to do something", who), Localization.Loc.F("{0} wants to: {1}\nOn: {2}", who, what, names), !tool.NoBlanketGrant);
         if (choice == ConfirmChoice.Deny) throw new RefusedException("The user said no in Paneless.");
-        if (choice == ConfirmChoice.For15Minutes)
-            foreach (var r in rows) _grants[r.GroupId + "|" + tool.Level] = now.AddMinutes(15);
+        if (choice == ConfirmChoice.For15Minutes && !tool.NoBlanketGrant)
+            foreach (var r in rows) _grants[r.GroupId + "|" + tool.Name] = now.AddMinutes(15);
     }
 
     async Task<string> SerialOf(DeviceRow r)
@@ -211,10 +215,10 @@ public sealed class AssistantTools
         ToolResult.Json(new JsonArray(results.Select(r => (JsonNode)new JsonObject { ["device"] = r.Device, ["ok"] = r.Ok, ["output"] = r.Detail }).ToArray()));
 
     void Add(string name, string description, AssistantAccess level, JsonObject schema, Func<Tool, JsonObject, Task<ToolResult>> run,
-        bool changes = false, bool destructive = false, bool idempotent = false)
+        bool changes = false, bool destructive = false, bool idempotent = false, bool noBlanketGrant = false)
     {
         Tool? self = null;
-        self = new Tool(name, description, level, schema, a => run(self!, a), changes, destructive, idempotent);
+        self = new Tool(name, description, level, schema, a => run(self!, a), changes, destructive, idempotent, noBlanketGrant);
         _tools.Add(self);
     }
 
@@ -412,7 +416,7 @@ public sealed class AssistantTools
             }, changes: true);
 
         Add("get_clipboard", "Reads the current plain-text clipboard of a device.",
-            AssistantAccess.Read, Schema(DeviceArg), async (t, a) =>
+            AssistantAccess.Screen, Schema(DeviceArg), async (t, a) =>
             {
                 var r = FindDevice(a);
                 await Allow(t, [r], Localization.Loc.T("read the clipboard"));
@@ -667,7 +671,7 @@ public sealed class AssistantTools
                 var rows = FindTargets(a);
                 await Allow(t, rows, Localization.Loc.F("uninstall {0}", pkg));
                 return Results(await _main.Actions.ShellAsync("pm uninstall --user 0 " + ScriptText.ShellQuote(pkg), rows));
-            }, changes: true, destructive: true);
+            }, changes: true, destructive: true, noBlanketGrant: true);
 
         Add("list_files", "Lists files and folders on a device (default /sdcard/Download).",
             AssistantAccess.Read, Schema(DeviceArg,
@@ -694,25 +698,31 @@ public sealed class AssistantTools
                 var r = FindDevice(a);
                 var remote = Str(a, "remote_path");
                 var local = Str(a, "local_path");
-                await Allow(t, [r], Localization.Loc.F("copy {0} to the PC", Path.GetFileName(remote)));
-                if (_s.Demo) return ToolResult.Text($"Demo mode: would download {remote} to {local}.");
-                var ok = await (await HelperOf(r)).DownloadFileAsync(remote, local);
-                return ok ? ToolResult.Text($"Saved {remote} to {local}.") : ToolResult.Text($"Couldn't copy {remote} from {r.Name}.", true);
-            }, changes: true, idempotent: true);
+                var fullLocal = Path.GetFullPath(local);
+                if (IsSensitiveLocalWritePath(fullLocal))
+                    throw new RefusedException("Writing to Paneless settings, Startup, or SSH folders is not allowed.");
+                await Allow(t, [r], Localization.Loc.F("copy {0} to {1}", remote, fullLocal));
+                if (_s.Demo) return ToolResult.Text($"Demo mode: would download {remote} to {fullLocal}.");
+                var ok = await (await HelperOf(r)).DownloadFileAsync(remote, fullLocal);
+                return ok ? ToolResult.Text($"Saved {remote} to {fullLocal}.") : ToolResult.Text($"Couldn't copy {remote} from {r.Name}.", true);
+            }, changes: true, idempotent: true, noBlanketGrant: true);
 
         Add("copy_file", "Copies a file from the user's PC to a device or group (default folder: the device's drop folder, usually /sdcard/Download/).",
             AssistantAccess.Manage, Schema(DeviceOpt, GroupOpt, ("path", "string", "Full path of the file on the PC.", true), ("folder", "string", "Folder on the device.", false)), async (t, a) =>
             {
                 var path = Str(a, "path");
                 if (!File.Exists(path)) return ToolResult.Text("That file doesn't exist on the PC.", true);
+                var fullPath = Path.GetFullPath(path);
+                if (IsSensitiveLocalReadPath(fullPath))
+                    throw new RefusedException("Reading Paneless unlock codes is not allowed.");
                 var rows = FindTargets(a);
-                await Allow(t, rows, Localization.Loc.F("copy {0} to the device", Path.GetFileName(path)));
+                await Allow(t, rows, Localization.Loc.F("copy {0} to the device", fullPath));
                 return Results(await _main.Actions.OnEachAsync(rows, async (r, serial) =>
                 {
-                    var res = await _s.Adb!.PushAsync(serial, path, a["folder"]?.ToString() is { Length: > 0 } f ? f : _s.EffectiveFor(r.GroupId).PushTarget);
+                    var res = await _s.Adb!.PushAsync(serial, fullPath, a["folder"]?.ToString() is { Length: > 0 } f ? f : _s.EffectiveFor(r.GroupId).PushTarget);
                     return new DeviceActions.DeviceResult(r.Name, res.Ok, res.LastLine);
                 }));
-            }, changes: true, idempotent: true);
+            }, changes: true, idempotent: true, noBlanketGrant: true);
 
         Add("run_command", "Runs a shell command on a device or group (like \"adb shell <command>\") and returns its output.",
             AssistantAccess.Manage, Schema(DeviceOpt, GroupOpt, ("command", "string", "The command, without \"adb shell\".", true)), async (t, a) =>
@@ -721,7 +731,7 @@ public sealed class AssistantTools
                 var rows = FindTargets(a);
                 await Allow(t, rows, Localization.Loc.F("run the command: {0}", cmd));
                 return Results(await _main.Actions.ShellAsync(cmd, rows));
-            }, changes: true, destructive: true);
+            }, changes: true, destructive: true, noBlanketGrant: true);
 
         Add("list_scripts", "Lists the saved scripts (the user's and the built-in ones) with their descriptions and fields.",
             AssistantAccess.Read, Schema(), (_, _) => Task.FromResult(ToolResult.Json(new JsonArray(_s.AllScripts().Select(sc => (JsonNode)new JsonObject
@@ -740,7 +750,7 @@ public sealed class AssistantTools
                 var rows = FindTargets(a);
                 await Allow(t, rows, Localization.Loc.F("run the script \"{0}\"", script.Name));
                 return Results(await _main.Actions.RunScriptAsync(script, rows, values));
-            }, changes: true, destructive: true);
+            }, changes: true, destructive: true, noBlanketGrant: true);
 
         Add("list_recipes", "Lists the provisioning recipes (sets of apps, files, scripts and commands).", AssistantAccess.Read, Schema(), (_, _) =>
             Task.FromResult(ToolResult.Json(new JsonArray(_s.Recipes.All.Select(r => (JsonNode)new JsonObject
@@ -756,7 +766,7 @@ public sealed class AssistantTools
                 var rows = FindTargets(a);
                 await Allow(t, rows, Localization.Loc.F("run the recipe \"{0}\"", recipe.Name));
                 return Results(await _main.Actions.RunRecipeAsync(recipe, rows));
-            }, changes: true, destructive: true);
+            }, changes: true, destructive: true, noBlanketGrant: true);
 
         Add("reboot", "Restarts a device or every device of a group.",
             AssistantAccess.Manage, Schema(DeviceOpt, GroupOpt), async (t, a) =>
@@ -764,7 +774,36 @@ public sealed class AssistantTools
                 var rows = FindTargets(a);
                 await Allow(t, rows, Localization.Loc.T("restart the device"));
                 return Results(await _main.Actions.RebootAsync(rows));
-            }, changes: true, destructive: true);
+            }, changes: true, destructive: true, noBlanketGrant: true);
+    }
+
+    static bool IsInsideDir(string fullPath, string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                      + Path.DirectorySeparatorChar;
+        return fullPath.StartsWith(normDir, cmp);
+    }
+
+    static bool IsSensitiveLocalWritePath(string fullPath)
+    {
+        if (IsInsideDir(fullPath, AppPaths.DataDir)) return true;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(home) && IsInsideDir(fullPath, Path.Combine(home, ".ssh"))) return true;
+        if (OperatingSystem.IsWindows())
+        {
+            if (IsInsideDir(fullPath, Environment.GetFolderPath(Environment.SpecialFolder.Startup))) return true;
+            if (IsInsideDir(fullPath, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup))) return true;
+        }
+        return false;
+    }
+
+    static bool IsSensitiveLocalReadPath(string fullPath)
+    {
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(Path.GetFileName(fullPath), "unlock-codes.json", cmp)) return true;
+        return IsInsideDir(fullPath, AppPaths.DataDir);
     }
 
     /// <summary>Screenshot pixels to device pixels (the screen's current orientation).</summary>

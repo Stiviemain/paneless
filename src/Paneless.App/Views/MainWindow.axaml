@@ -278,7 +278,7 @@
                   Data="M10.5 4 A6.5 6.5 0 1 1 10.49 4 Z M15.2 15.2 L20 20" />
           </TextBox.InnerLeftContent>
           <TextBox.InnerRightContent>
-            <Button Classes="searchclear" Content="✕" Command="{Binding ClearSearchCommand}" IsVisible="{Binding HasSearch}" ToolTip.Tip="{l:T 'Clear'}" />
+            <Button Classes="searchclear" Content="✕" Command="{Binding ClearSearchCommand}" IsVisible="{Binding HasSearch}" ToolTip.Tip="{l:T 'Clear'}" AutomationProperties.Name="{l:T 'Clear'}" />
           </TextBox.InnerRightContent>
         </TextBox>
         <DropDownButton x:Name="AddDeviceButton" Content="{l:T '+ Add device'}" ToolTip.Tip="{l:T 'Pair a new device, or connect one by its address'}">
@@ -306,10 +306,10 @@
           </DropDownButton.Flyout>
         </DropDownButton>
         <Button Content="{l:T 'Scripts'}" Command="{Binding OpenScriptsCommand}" ToolTip.Tip="{l:T 'Your saved adb commands and the built-in ones'}" />
-        <Button Padding="9,7" Command="{Binding OpenOnboardingCommand}" ToolTip.Tip="{l:T 'Setup guide (USB &amp; Wireless debugging)'}">
+        <Button Padding="9,7" Command="{Binding OpenOnboardingCommand}" ToolTip.Tip="{l:T 'Setup guide (USB &amp; Wireless debugging)'}" AutomationProperties.Name="{l:T 'Setup guide (USB &amp; Wireless debugging)'}">
           <Path Classes="icon" Data="M12 21 A9 9 0 1 1 12 3 A9 9 0 1 1 12 21 Z M9.2 9.2 A2.8 2.8 0 0 1 14.6 10.1 C14.6 12 12 12.6 12 14.3 M12 17.5 H12.01" />
         </Button>
-        <Button Padding="10,7" ToolTip.Tip="{l:T 'Support Paneless'}">
+        <Button Padding="10,7" ToolTip.Tip="{l:T 'Support Paneless'}" AutomationProperties.Name="{l:T 'Support Paneless'}">
           <TextBlock Text="♥" Foreground="#ea4aaa" FontSize="15" />
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedRight">
@@ -529,7 +529,7 @@
                   <Button Grid.Column="1" Classes="link" Content="{l:T 'Mirror all'}" Command="{Binding MirrorAllCommand}"
                           IsVisible="{Binding CanMirrorAll}" ToolTip.Tip="{l:T 'Mirror every available device in this group'}" />
                   <Button Grid.Column="2" Classes="link" Margin="0,0,6,0" Padding="10,2" Content="⋯" FontSize="16"
-                          Click="OpenGroupRowMenu" ToolTip.Tip="{l:T 'Group actions'}" />
+                          Click="OpenGroupRowMenu" ToolTip.Tip="{l:T 'Group actions'}" AutomationProperties.Name="{l:T 'Group actions'}" />
                 </Grid>
               </DataTemplate>
 
@@ -544,7 +544,7 @@
                   <TextBlock Grid.Column="5" Classes="cell mono" Text="{Binding Address}" />
                   <TextBlock Grid.Column="6" Classes="cell" Text="{Binding UnlockText}" Foreground="{Binding UnlockBrush}" />
                   <Button Grid.Column="7" Classes="link rowmenu" Margin="0,0,6,0" Padding="8,2" Content="⋯" FontSize="15"
-                          Click="OpenDeviceRowMenu" ToolTip.Tip="{l:T 'Device actions'}" />
+                          Click="OpenDeviceRowMenu" ToolTip.Tip="{l:T 'Device actions'}" AutomationProperties.Name="{l:T 'Device actions'}" />
                 </Grid>
               </DataTemplate>
 
