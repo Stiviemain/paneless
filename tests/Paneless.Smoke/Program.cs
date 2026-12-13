@@ -202,6 +202,34 @@ if (args.Contains("--groups"))
           && dstKeymaps.Data.ActiveProfile.GetValueOrDefault("SN1") == "k1",
         "full import restores devices, groups, profiles, remote apps (incl. OpenInBrowser/browser server) and keymap assignments");
 
+    // 11b-sec. Security hardening on backup import: UpdateSource, AI escalation, script Confirm, RemoteApp.Id/Shortcuts.
+    dstData.Settings.UpdateSource = "https://safe.example/feed";
+    dstData.Settings.AssistantsEnabled = false;
+    dstData.Settings.AssistantConfirm = true;
+    var hostileJson = """
+        {
+          "Version": 1,
+          "App": "Paneless",
+          "IncludesDevices": true,
+          "Settings": {
+            "UpdateSource": "http://evil.example/payload",
+            "AssistantsEnabled": true,
+            "AssistantConfirm": false
+          },
+          "Scripts": [{ "Name": "S", "Commands": "shell id", "Confirm": false }],
+          "RemoteApps": [{ "Id": "../evil", "Name": "Evil", "Package": "com.evil", "Shortcuts": ["C:\\Windows\\System32\\cmd.exe"] }]
+        }
+        """;
+    Check(SettingsBackup.TryParse(hostileJson, out var parsedHostile, out _) && parsedHostile != null, "hostile backup parses for sanitization test");
+    SettingsBackup.ApplyTo(parsedHostile!, dstData, dstScripts, dstKeymaps, dstRecipes, dstSchedules, dstAlerts, dstGroups, dstProfiles, dstRemote);
+    Check(dstData.Settings.UpdateSource == "https://safe.example/feed"
+          && !dstData.Settings.AssistantsEnabled
+          && dstData.Settings.AssistantConfirm
+          && dstScripts.Mine.Single().Confirm
+          && dstRemote.All.Single().Shortcuts.Count == 0
+          && RemoteApp.IsValidId(dstRemote.All.Single().Id),
+        "SettingsBackup.ApplyTo blocks UpdateSource hijack, AI escalation, unconfirmed scripts, and shortcut/id tampering");
+
     // 11c. Invalid JSON / wrong schema / unsupported version rejected.
     Check(!SettingsBackup.TryParse("", out _, out _)
           && !SettingsBackup.TryParse("{not json", out _, out _)
@@ -518,10 +546,16 @@ if (args.Contains("--automation"))
     Check(l.Pid == 1234 && l.Level == 'E' && l.Tag == "AndroidRuntime" && l.IsCrash, "log line parsed, crash recognised");
     Check(LogcatSession.Parse("--------- beginning of main").Level == ' ', "other lines are kept as they are");
 
-    var inv = new DeviceInventory("Lab, 1", "S1", "Google", "Pixel 9a", "15", 35, "2026-11-05", 80, false, "Good", 29.5,
+    var inv = new DeviceInventory("Lab, 1", "S1", "Google", "Pixel 9a", "15", 35, "2026-11-05", 80, false, "Good", -5.0,
         131072, 13107, 8192, "1080x2424", "192.168.3.11", TimeSpan.FromHours(30), mon);
     var csv = InventoryExport.Csv([(inv, "Test \"lab\"")]);
     Check(csv.Contains("\"Lab, 1\"") && csv.Contains("\"Test \"\"lab\"\"\"") && inv.StorageFreePercent is > 9.9 and < 10.1, "inventory CSV quotes commas and quotes");
+    var formulaInv = new DeviceInventory("=CMD|' /C calc'!A0", "+1+1", "-evil", "@SUM(1,1)", "15", 35, "2026-11-05", 80, false, "Good", -5.0,
+        131072, 13107, 8192, "1080x2424", "192.168.3.11", TimeSpan.FromHours(30), mon);
+    var formulaCsv = InventoryExport.Csv([(formulaInv, "\t=HYPERLINK(\"http://x\")")]);
+    Check(formulaCsv.Contains("'=CMD|") && formulaCsv.Contains("'+1+1") && formulaCsv.Contains("'-evil") && formulaCsv.Contains("'@SUM(1,1)")
+          && formulaCsv.Contains("'\t=HYPERLINK") && formulaCsv.Contains(",-5.0,"),
+        "InventoryExport.Csv neutralizes formula prefixes while preserving numeric values");
     Check(InventoryExport.Html([(inv, "<b>")], "Report").Contains("&lt;b&gt;"), "inventory report escapes HTML");
     return okAll ? 0 : 1;
 }
@@ -786,6 +820,25 @@ if (args.Contains("--remote-apps"))
           && mClip.Length == 16 && mClip[9] == 1
           && mReset.Length == 1 && mReset[0] == ScrcpyProtocol.TypeResetVideo,
           "ScrcpyProtocol binary control encoders match scrcpy 5.0.1 wire formats");
+
+    var exportRejected = false;
+    try { ConnectionExporters.BuildArguments(new ExportEntry("k", "Bad\u0001Name", null, "", ExportEntryKind.Mirror, "SN1\" & calc"), ExportDisplayMode.External); }
+    catch (ArgumentException) { exportRejected = true; }
+    var ctrlXml = rdm.Export([new ExportEntry("k2", "Dev\u0001Name", "Grp\u0002", "Desc\u0003", ExportEntryKind.Mirror, "SN1")], "Paneless.exe", ExportDisplayMode.External);
+    Check(exportRejected && ctrlXml.Contains("DevName") && ctrlXml.Contains("Grp") && ctrlXml.Contains("Desc"),
+          "ConnectionExporters rejects unsafe TargetId shell chars and strips XML control chars");
+
+    var negHdr = new byte[12];
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(negHdr.AsSpan(8, 4), -1);
+    var threwNeg = false;
+    try { ScrcpyProtocol.ParseVideoHeader12(negHdr); } catch (InvalidDataException) { threwNeg = true; }
+    var threwVer = false;
+    try { ScrcpyProtocol.BuildServerLaunchCommand(new ScrcpyServerLaunchOptions(1, ServerVersion: "5.0.1; id")); } catch (ArgumentException) { threwVer = true; }
+    var customJarCmd = ScrcpyProtocol.BuildServerLaunchCommand(new ScrcpyServerLaunchOptions(1, RemoteServerJarPath: "/data/local/tmp/paneless-scrcpy-1234abcd.jar"));
+    var threwJar = false;
+    try { ScrcpyProtocol.BuildServerLaunchCommand(new ScrcpyServerLaunchOptions(1, RemoteServerJarPath: "/data/local/tmp/bad;id.jar")); } catch (ArgumentException) { threwJar = true; }
+    Check(threwNeg && threwVer && customJarCmd.Contains("CLASSPATH=/data/local/tmp/paneless-scrcpy-1234abcd.jar") && threwJar,
+          "ScrcpyProtocol validates packet lengths, ServerVersion, and custom RemoteServerJarPath");
     return okAll ? 0 : 1;
 }
 
@@ -796,16 +849,18 @@ if (args.Contains("--translations"))
     while (repo != null && !File.Exists(Path.Combine(repo, "Paneless.slnx"))) repo = Path.GetDirectoryName(repo);
     if (repo == null) { Console.WriteLine("FAIL repository not found"); return 1; }
     var rx = new System.Text.RegularExpressions.Regex(@"\{\d+(:[^}]*)?\}");
+    var okAll = true;
     foreach (var lang in new[] { "de", "fr" })
     {
         var map = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(
             File.ReadAllText(Path.Combine(repo, "src", "Paneless.App", "Localization", lang + ".json")))!;
         var bad = map.Where(kv => rx.Matches(kv.Value).Select(m => m.Value).Except(rx.Matches(kv.Key).Select(m => m.Value)).Any()
                                   || kv.Value.Trim().Length == 0).Select(kv => kv.Key).ToList();
+        if (bad.Count > 0) okAll = false;
         foreach (var k in bad) Console.WriteLine($"FAIL {lang}: {k}");
         Console.WriteLine($"{(bad.Count == 0 ? "ok  " : "FAIL")} {lang}.json: {map.Count} texts, placeholders match");
     }
-    return 0;
+    return okAll ? 0 : 1;
 }
 
 if (args.Contains("--helper-live"))
@@ -1179,6 +1234,25 @@ if (args.Contains("--helper"))
               && File.Exists(Path.Combine(dlTestRoot, "IMG_1.jpg"))
               && dlProgressEvents.Count > 0 && dlProgressEvents[^1].Percent == 100.0,
               "DeviceHelperClient.BuildDownloadPlanAsync + DownloadPlanAsync downloads folders recursively with progress");
+
+        Check(DeviceFileOps.NormalizeRemotePath("/sdcard/a/../b/.") == "/sdcard/b"
+              && DeviceFileOps.IsSameOrDescendantPath("/sdcard/b", "/sdcard/a/../b")
+              && !DeviceFileOps.IsSameOrDescendantPath("/sdcard/a", "/sdcard/a/../b"),
+              "DeviceFileOps.NormalizeRemotePath collapses dot segments cleanly");
+        Check(!DeviceFileOps.TryResolveSafeLocalPath(dlTestRoot, "..", out _)
+              && !DeviceFileOps.TryResolveSafeLocalPath(dlTestRoot, @"..\..\evil.cmd", out _)
+              && !DeviceFileOps.TryResolveSafeLocalPath(dlTestRoot, @"C:\evil.cmd", out _)
+              && !DeviceFileOps.TryResolveSafeLocalPath(dlTestRoot, "CON.txt", out _)
+              && DeviceFileOps.TryResolveSafeLocalPath(dlTestRoot, "photo.jpg", out var safeOut)
+              && safeOut.EndsWith("photo.jpg", StringComparison.Ordinal),
+              "DeviceFileOps.TryResolveSafeLocalPath blocks traversal, separators, rooted paths, and reserved names");
+        var blockedPlan = false;
+        try
+        {
+            await client.BuildDownloadPlanAsync([new DeviceFileEntry(@"..\..\evil.cmd", "/sdcard/evil", false, 10, DateTime.UtcNow, "file")], dlTestRoot);
+        }
+        catch (InvalidOperationException) { blockedPlan = true; }
+        Check(blockedPlan, "BuildDownloadPlanAsync rejects path-traversal entry names from device");
     }
     finally
     {
@@ -1226,6 +1300,42 @@ if (args.Contains("--helper"))
     Check(jarStream is { Length: > 10000 }, $"embedded paneless-helper.jar present ({jarStream?.Length ?? 0} bytes)");
     jarStream?.Dispose();
 
+    // P1 regression: ProcessRunner keeps untrimmed Stdout separate from Stderr.
+    var procRes = OperatingSystem.IsWindows()
+        ? await ProcessRunner.RunAsync("cmd.exe", ["/c", "(echo  raw-out)& (echo raw-err 1>&2)"], TimeSpan.FromSeconds(5))
+        : await ProcessRunner.RunAsync("/bin/sh", ["-c", "printf ' raw-out'; printf 'raw-err' >&2"], TimeSpan.FromSeconds(5));
+    Check(procRes.Ok && procRes.Stdout.StartsWith(" raw-out") && !procRes.Stdout.Contains("raw-err") && procRes.Stderr.Contains("raw-err"),
+          "ProcessRunner keeps untrimmed Stdout separate from Stderr");
+
+    // P1 regression: JsonFile.Load backs up corrupt JSON instead of losing it.
+    var corruptName = $"paneless-smoke-corrupt-{Guid.NewGuid():N}.json";
+    var corruptPath = Path.Combine(AppPaths.DataDir, corruptName);
+    try
+    {
+        AppPaths.EnsurePrivateDirectory(AppPaths.DataDir);
+        File.WriteAllText(corruptPath, "{ not valid json");
+        var loaded = JsonFile.Load<AppSettings>(corruptName);
+        var backups = Directory.GetFiles(AppPaths.DataDir, corruptName + ".corrupt-*");
+        Check(loaded != null && loaded.BitrateMbps == 8 && backups.Length == 1 && !File.Exists(corruptPath),
+              $"JsonFile.Load backs up corrupt files to .corrupt-* and returns defaults (bitrate={loaded?.BitrateMbps}, backups={backups.Length}, origExists={File.Exists(corruptPath)})");
+    }
+    finally
+    {
+        try { if (File.Exists(corruptPath)) File.Delete(corruptPath); } catch { }
+        try { foreach (var b in Directory.GetFiles(AppPaths.DataDir, corruptName + ".corrupt-*")) File.Delete(b); } catch { }
+    }
+
+    // P1 regression: UnlockService.RemoveAllCodesAsync clears OS keyring secrets via ISecretVault.ForgetAsync.
+    var fakeVault = new FakeVault();
+    var unlockStore = new DataStore(load: false, persist: false);
+    unlockStore.Unlock["SN1"] = new UnlockEntry { Secret = "tok1", Enabled = true };
+    unlockStore.Unlock["SN2"] = new UnlockEntry { Secret = "tok2", Enabled = false };
+    var unlockSvc = new UnlockService(new AdbClient(tools.Adb), unlockStore, fakeVault);
+    await unlockSvc.RemoveAllCodesAsync();
+    Check(fakeVault.Forgotten.Count == 2 && fakeVault.Forgotten.Contains(("SN1", "tok1")) && fakeVault.Forgotten.Contains(("SN2", "tok2"))
+          && unlockStore.Unlock.Count == 0,
+          "UnlockService.RemoveAllCodesAsync clears vault secrets and store");
+
     c2s.Writer.TryComplete();
     await serverTask;
     return okAll ? 0 : 1;
@@ -1233,6 +1343,9 @@ if (args.Contains("--helper"))
 
 if (args.Contains("--scripts-parse"))
 {
+    var okAll = true;
+    void Check(bool ok, string what) { if (!ok) okAll = false; Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}"); }
+
     var vals = new Dictionary<string, string> { ["package"] = "com.example.app", ["evil"] = "x; reboot", ["dpi"] = "400" };
     foreach (var line in new[] {
         "adb shell dumpsys deviceidle disable", "shell wm density {dpi}", "adb shell am force-stop {evil}",
@@ -1243,7 +1356,22 @@ if (args.Contains("--scripts-parse"))
         Console.WriteLine($"{line,-62} => {(a != null ? string.Join(" | ", a) : "REJECTED: " + err)}");
     }
     Console.WriteLine("placeholders: " + string.Join(", ", ScriptText.Placeholders("x {package} {dpi=420} {device} {package}").Select(p => p.Name + (p.Default != null ? "=" + p.Default : ""))));
-    return 0;
+
+    var (execArgs, _) = ScriptText.ToAdbArgs("adb exec-out cat {evil}", vals);
+    var (quotedShellArgs, _) = ScriptText.ToAdbArgs("\"shell\" echo {evil}", vals);
+    var (pullSafe, _) = ScriptText.ToAdbArgs("adb pull /sdcard/a.png \"my file.png\"", vals);
+    var (pullFlagOnly, _) = ScriptText.ToAdbArgs("adb pull -a /sdcard/a.png", vals);
+    var (pullTrav, _) = ScriptText.ToAdbArgs("adb pull /sdcard/x ../../evil.bat", vals);
+    var (pullAbs, _) = ScriptText.ToAdbArgs(@"adb pull /sdcard/x C:\evil.bat", vals);
+    var (pushAbs, _) = ScriptText.ToAdbArgs(@"adb push C:\secret.txt /sdcard/", vals);
+    var (fwdArgs, _) = ScriptText.ToAdbArgs("adb forward tcp:1234 tcp:1234", vals);
+
+    Check(execArgs is ["exec-out", "cat 'x; reboot'"], "exec-out shell-quotes placeholders");
+    Check(quotedShellArgs is ["shell", "echo 'x; reboot'"], "quoted \"shell\" subcommand still shell-quotes placeholders");
+    Check(pullSafe is ["pull", "/sdcard/a.png", "my file.png"], "pull inside OutputDir succeeds");
+    Check(pullFlagOnly is ["pull", "-a", "/sdcard/a.png"], "pull with -a flag and no local path succeeds");
+    Check(pullTrav == null && pullAbs == null && pushAbs == null && fwdArgs == null, "pull/push traversal/escape and adb forward are rejected");
+    return okAll ? 0 : 1;
 }
 
 if (args.Contains("--scripts-run"))
@@ -1325,4 +1453,14 @@ sealed class PipePairStream(
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     protected override void Dispose(bool disposing) { writer.TryComplete(); base.Dispose(disposing); }
+}
+
+sealed class FakeVault : ISecretVault
+{
+    public List<(string Sn, string Token)> Forgotten { get; } = [];
+    public string Description => "test vault";
+    public bool IsAvailable => true;
+    public Task<string> ProtectAsync(string sn, string code) => Task.FromResult("tok");
+    public Task<string?> RevealAsync(string sn, string token) => Task.FromResult<string?>(null);
+    public Task ForgetAsync(string sn, string token) { Forgotten.Add((sn, token)); return Task.CompletedTask; }
 }
