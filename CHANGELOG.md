@@ -2,7 +2,19 @@
 
 All notable changes to Paneless. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 1.0.0-beta.9 (2026-12-16)
+
+Run Work Profile and cloned Android apps (Shelter, Island, Insular, Clone/Private Space) as Remote apps alongside your personal apps, sort and reorder your Remote apps list, capture stitched vertical scrolling screenshots, plus security hardening across the helper daemon, browser bridge, and Microsoft Store MSIX packaging.
+
+**Work Profile & cloned Remote apps (Shelter, Island, Insular, Clone/Private Space)**
+- **Multi-profile discovery & icons (`paneless-helper.jar`):** detects Android profiles attached to user 0 (Personal, Work profile, Clone, Private Space), lists both profile instances in **Add an app** with a profile filter dropdown, Personal/Work pills, and top-right icon badges (`LauncherApps` support even on profiles with `DISALLOW_DEBUGGING_FEATURES`).
+- **Profile-targeted virtual display launch:** starts secondary-profile apps onto their dedicated virtual display via `ILauncherApps.startActivityAsUser` with task verification/reparenting and clear paused-profile detection (`isQuietModeEnabled`), plus Work Profile support in **Browser tabs** (`startUserId`) and MCP `list_remote_apps`.
+
+**Remote apps list sorting & reordering**
+- **Persistent sort & manual order:** added a **Sort** dropdown at the top of the Remote apps list (**Custom order**, **Name (A–Z)**, **Name (Z–A)**, **Device**, **Profile**) stored in `AppSettings.RemoteAppsSort` and preserved across backups, plus **Move up** / **Move down** actions in the right-click menu.
+
+**Scrolling screenshots**
+- **Vertical capture & stitching (`ScrollStitcher` / `ScreenshotService`):** capture and stitch long scrolling views from device mirrors, second screens, and Remote apps with sticky header/footer trimming and live progress/stop controls, plus EN/DE/FR localization (`1,569` keys each).
 
 **Microsoft Store (MSIX) packaging**
 - Added MSIX packaging (`build-msix.ps1`, `tools/make-msix-assets.ps1`, `packaging/msix/AppxManifest.template.xml` with `runFullTrust`, `paneless.exe` execution alias, `--tray` startup task, and EN/DE/FR resources), Store visual assets, `PRIVACY.md`, and `docs/MICROSOFT-STORE.md`.
@@ -15,7 +27,7 @@ All notable changes to Paneless. Versions follow [Semantic Versioning](https://s
 - Added HTTPS-only custom update source validation, `JsonFile` `.corrupt-*` backups on parse failures, separated `ProcessRunner` stdout/stderr streams, `0700` private Unix directories, and full vault cleanup in `UnlockService.RemoveAllCodesAsync`.
 
 **Testing, refactoring & CI**
-- Added the `tests/Paneless.Tests` xUnit suite covering Core reliability, Core security, `BrowserBridgeServer`, and Store packaging.
+- Added the `tests/Paneless.Tests` xUnit suite covering Core reliability, Core security, `BrowserBridgeServer`, scrolling screenshot stitching, and Store packaging.
 - Migrated Windows shortcut COM calls in `ShellLinks.cs` to `[GeneratedComInterface]`, split large files into focused partials (`MainViewModel`, `FilesViewModel`, `MainWindow`, `BrowserBridgeServer`), and added `AutomationProperties.Name` accessibility labels.
 - Added GitHub Actions CodeQL analysis (`codeql.yml`), CI helper builds from source (`build.sh` / `build.ps1`), and NuGet vulnerability audits.
 
