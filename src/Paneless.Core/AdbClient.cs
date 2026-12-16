@@ -175,17 +175,42 @@ public sealed partial class AdbClient(string adbPath)
     public static bool? ParseScreenOn(string dump) =>
         WakefulnessRx().Match(dump) is { Success: true } m ? m.Groups[1].Value is "Awake" or "Dreaming" : null;
 
-    /// <summary>A PNG screenshot of the device's screen.</summary>
-    public async Task<byte[]?> ScreencapAsync(string serial)
+    /// <summary>A PNG screenshot of the device's screen (or a virtual display when <paramref name="displayId"/> is &gt; 0).</summary>
+    public async Task<byte[]?> ScreencapAsync(string serial, int? displayId = null, CancellationToken ct = default)
+    {
+        if (displayId is > 0 and var logicalId)
+        {
+            var sfId = await ResolveSurfaceFlingerDisplayIdAsync(serial, logicalId, ct);
+            if (sfId != null)
+            {
+                var bytes = await RunScreencapAsync(serial, sfId, ct);
+                if (bytes != null) return bytes;
+            }
+            return await RunScreencapAsync(serial, logicalId.ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+        }
+        return await RunScreencapAsync(serial, null, ct);
+    }
+
+    async Task<byte[]?> RunScreencapAsync(string serial, string? sfDisplayId, CancellationToken ct)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(AdbPath)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
         };
-        foreach (var a in new[] { "-s", serial, "exec-out", "screencap", "-p" }) psi.ArgumentList.Add(a);
+        psi.ArgumentList.Add("-s");
+        psi.ArgumentList.Add(serial);
+        psi.ArgumentList.Add("exec-out");
+        psi.ArgumentList.Add("screencap");
+        if (!string.IsNullOrEmpty(sfDisplayId))
+        {
+            psi.ArgumentList.Add("-d");
+            psi.ArgumentList.Add(sfDisplayId);
+        }
+        psi.ArgumentList.Add("-p");
         using var p = System.Diagnostics.Process.Start(psi)!;
         using var ms = new MemoryStream();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(15));
         var stderrDrain = Task.Run(async () =>
         {
             try
@@ -203,7 +228,45 @@ public sealed partial class AdbClient(string adbPath)
         catch (OperationCanceledException) { try { p.Kill(entireProcessTree: true); } catch { } return null; }
         await Task.WhenAny(stderrDrain, Task.Delay(250));
         var bytes = ms.ToArray();
-        return bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == (byte)'P' ? bytes : null;
+        return bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == (byte)'P' && bytes[2] == (byte)'N' && bytes[3] == (byte)'G' ? bytes : null;
+    }
+
+    async Task<string?> ResolveSurfaceFlingerDisplayIdAsync(string serial, int logicalDisplayId, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var r = await ShellAsync(serial, "dumpsys SurfaceFlinger --displays", TimeSpan.FromSeconds(5));
+        return r.Ok ? ParseSurfaceFlingerDisplayId(r.Output, logicalDisplayId) : null;
+    }
+
+    /// <summary>Extracts the 64-bit SurfaceFlinger display id whose <c>layerStack</c> matches <paramref name="logicalDisplayId"/>.</summary>
+    public static string? ParseSurfaceFlingerDisplayId(string dump, int logicalDisplayId)
+    {
+        if (string.IsNullOrWhiteSpace(dump) || logicalDisplayId < 0) return null;
+        string? currentId = null;
+        foreach (var raw in Lines(dump))
+        {
+            var header = SurfaceFlingerDisplayRx().Match(raw);
+            if (header.Success)
+            {
+                currentId = header.Groups[1].Value;
+                continue;
+            }
+            if (currentId == null) continue;
+            var stack = LayerStackRx().Match(raw);
+            if (stack.Success && int.TryParse(stack.Groups[1].Value, out var layerStack) && layerStack == logicalDisplayId)
+                return currentId;
+        }
+        return null;
+    }
+
+    /// <summary>Performs a swipe gesture on the main display or a virtual display.</summary>
+    public async Task<ProcessResult> SwipeAsync(string serial, int x1, int y1, int x2, int y2, int durationMs, int? displayId = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cmd = displayId is > 0
+            ? $"input -d {displayId.Value} swipe {x1} {y1} {x2} {y2} {durationMs}"
+            : $"input swipe {x1} {y1} {x2} {y2} {durationMs}";
+        return await ShellAsync(serial, cmd, TimeSpan.FromSeconds(10));
     }
 
     /// <summary>How the device is turned: 0 = its natural way up, 1 = turned left (90°), 2 = upside down, 3 = turned right.</summary>
@@ -397,4 +460,8 @@ public sealed partial class AdbClient(string adbPath)
     private static partial Regex InetIpRx();
     [GeneratedRegex(@"\bsrc\s+(\d{1,3}(?:\.\d{1,3}){3})\b")]
     private static partial Regex RouteSrcRx();
+    [GeneratedRegex(@"^\s*(?:Virtual\s+)?Display\s+(\d+)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SurfaceFlingerDisplayRx();
+    [GeneratedRegex(@"\blayerStack\s*(?:[:=]\s*|\s+)(\d+)\b")]
+    private static partial Regex LayerStackRx();
 }

@@ -349,12 +349,18 @@ public sealed class DeviceHelperClient : IAsyncDisposable
             if (node is not JsonObject obj) continue;
             var pkg = obj["package"]?.ToString() ?? "";
             var name = obj["name"]?.ToString() ?? "";
-            if (pkg.Length > 0) list.Add(new LauncherApp(pkg, name.Length > 0 ? name : pkg));
+            var userId = obj["userId"]?.GetValue<int>() ?? 0;
+            if (userId < 0) userId = 0;
+            var profileKind = obj["profileKind"]?.ToString() ?? "";
+            var profileName = obj["profileName"]?.ToString() ?? "";
+            if (pkg.Length > 0) list.Add(new LauncherApp(pkg, name.Length > 0 ? name : pkg, userId, profileKind, profileName));
         }
-        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(a => a.UserId)
+            .ToList();
     }
 
-    public async Task<Dictionary<string, (string Name, byte[] Png)>> GetAppIconsAsync(int size, IEnumerable<string> packages, CancellationToken ct = default)
+    public async Task<Dictionary<string, (string Name, byte[] Png)>> GetAppIconsAsync(int size, IEnumerable<string> packages, int userId = 0, CancellationToken ct = default)
     {
         var result = new Dictionary<string, (string, byte[])>();
         var list = packages.Where(p => p.Length > 0).Distinct().ToList();
@@ -366,6 +372,7 @@ public sealed class DeviceHelperClient : IAsyncDisposable
                 ["size"] = size,
                 ["packages"] = new JsonArray(chunk.Select(p => (JsonNode)p).ToArray()),
             };
+            if (userId > 0) args["userId"] = userId;
             var res = await CallAsync("icons", args, timeout: TimeSpan.FromSeconds(45), ct: ct);
             if (!res.Ok || res.Data["icons"] is not JsonArray arr) continue;
             foreach (var node in arr)
@@ -819,11 +826,12 @@ public sealed class DeviceHelperClient : IAsyncDisposable
     public async Task<bool> MoveTaskToDisplayAsync(int taskId, int displayId, CancellationToken ct = default) =>
         (await CallAsync("task_move", new JsonObject { ["taskId"] = taskId, ["displayId"] = displayId }, timeout: TimeSpan.FromSeconds(10), ct: ct)).Ok;
 
-    public Task<HelperResponse> LaunchIntentAsync(string? package = null, string? uri = null, int displayId = 0, CancellationToken ct = default)
+    public Task<HelperResponse> LaunchIntentAsync(string? package = null, string? uri = null, int displayId = 0, int userId = 0, CancellationToken ct = default)
     {
         var args = new JsonObject { ["displayId"] = displayId };
         if (!string.IsNullOrEmpty(package)) args["package"] = package;
         if (!string.IsNullOrEmpty(uri)) args["uri"] = uri;
+        if (userId > 0) args["userId"] = userId;
         return CallAsync("launch_intent", args, timeout: TimeSpan.FromSeconds(10), ct: ct);
     }
 

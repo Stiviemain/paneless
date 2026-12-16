@@ -294,4 +294,97 @@ internal static class Win32
         try { AssignProcessToJobObject(job, process.Handle); }
         catch { /* process already exited or OS refused */ }
     }
+
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool PrintWindow(nint hwnd, nint hdcBlt, uint nFlags);
+    [DllImport("user32.dll")] static extern nint GetDC(nint hWnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(nint hWnd, nint hDC);
+    [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint hdc);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool DeleteDC(nint hdc);
+    [DllImport("gdi32.dll")] static extern nint CreateCompatibleBitmap(nint hdc, int cx, int cy);
+    [DllImport("gdi32.dll")] static extern nint SelectObject(nint hdc, nint h);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool DeleteObject(nint ho);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(nint hdc, nint hbm, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    /// <summary>Captures the client area of a desktop window (e.g. a scrcpy SDL window) as top-down RGBA8888 pixels.
+    /// Used as a fallback when <c>adb screencap -d</c> is unsupported on an older Android build.</summary>
+    public static Paneless.Core.RgbaImage? CaptureClientRgba(nint hWnd)
+    {
+        if (hWnd == 0 || !IsWindow(hWnd) || IsIconic(hWnd)) return null;
+        if (!GetClientRect(hWnd, out var rc)) return null;
+        var w = rc.Right - rc.Left;
+        var h = rc.Bottom - rc.Top;
+        if (w < 16 || h < 16) return null;
+
+        nint winDc = 0, memDc = 0, bmp = 0, oldObj = 0;
+        try
+        {
+            winDc = GetDC(hWnd);
+            if (winDc == 0) return null;
+            memDc = CreateCompatibleDC(winDc);
+            if (memDc == 0) return null;
+            bmp = CreateCompatibleBitmap(winDc, w, h);
+            if (bmp == 0) return null;
+            oldObj = SelectObject(memDc, bmp);
+
+            // PW_CLIENTONLY (1) | PW_RENDERFULLCONTENT (2) captures D3D/Vulkan/SDL swapchains on Windows 10/11.
+            if (!PrintWindow(hWnd, memDc, 3)) return null;
+            SelectObject(memDc, oldObj);
+            oldObj = 0;
+
+            var pixels = new byte[w * h * 4];
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = w,
+                biHeight = -h, // top-down
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0, // BI_RGB
+            };
+            var lines = GetDIBits(memDc, bmp, 0, (uint)h, pixels, ref bmi, 0 /* DIB_RGB_COLORS */);
+            if (lines <= 0) return null;
+
+            // BGRA -> RGBA (opaque alpha) and verify frame isn't completely zeroed.
+            var hasNonZero = false;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                var b = pixels[i];
+                var g = pixels[i + 1];
+                var r = pixels[i + 2];
+                if ((b | g | r) != 0) hasNonZero = true;
+                pixels[i] = r;
+                pixels[i + 1] = g;
+                pixels[i + 2] = b;
+                pixels[i + 3] = 255;
+            }
+            return hasNonZero ? new Paneless.Core.RgbaImage(w, h, pixels) : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
+            if (bmp != 0) DeleteObject(bmp);
+            if (memDc != 0) DeleteDC(memDc);
+            if (winDc != 0) ReleaseDC(hWnd, winDc);
+        }
+    }
 }

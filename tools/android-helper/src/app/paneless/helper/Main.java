@@ -39,10 +39,16 @@ public final class Main {
             System.exit(0);
         } else if ("icons".equals(args[0]) && args.length >= 2) {
             int size = Math.max(16, Math.min(512, Integer.parseInt(args[1])));
+            int userId = 0;
+            int startIdx = 2;
+            if (startIdx + 1 < args.length && "--user".equals(args[startIdx])) {
+                userId = Math.max(0, Integer.parseInt(args[startIdx + 1]));
+                startIdx += 2;
+            }
             StringBuilder out = new StringBuilder();
-            for (int i = 2; i < args.length; i++) {
+            for (int i = startIdx; i < args.length; i++) {
                 String pkg = args[i];
-                AppsModule.IconInfo info = apps.loadIcon(pkg, size);
+                AppsModule.IconInfo info = apps.loadIcon(pkg, size, userId);
                 if (info != null) {
                     out.append(pkg).append('\t').append(info.name).append('\t').append(info.pngBase64).append('\n');
                 } else {
@@ -52,6 +58,19 @@ public final class Main {
             System.out.print(out);
             System.out.flush();
             System.exit(0);
+        } else if ("launch".equals(args[0]) && args.length >= 3) {
+            String pkg = args[1];
+            int userId = Math.max(0, Integer.parseInt(args[2]));
+            int displayId = args.length >= 4 ? Math.max(0, Integer.parseInt(args[3])) : 0;
+            String err = apps.launchAppForUser(pkg, userId, displayId);
+            if (err == null) {
+                System.out.println("OK");
+                System.exit(0);
+            } else {
+                System.err.println("ERROR: " + err);
+                System.out.println("ERROR: " + err);
+                System.exit(1);
+            }
         } else if ("daemon".equals(args[0]) && args.length >= 2) {
             try {
                 String authToken = null;
@@ -72,7 +91,7 @@ public final class Main {
                 registerSafe("ui", () -> { uiHolder[0] = new UiModule(server); uiHolder[0].register(server); });
                 registerSafe("clipboard", () -> new ClipboardModule(server).register(server));
                 registerSafe("files", () -> new FilesModule(server).register(server));
-                registerSafe("tasks", () -> new TasksModule(server).register(server));
+                registerSafe("tasks", () -> new TasksModule(server, apps).register(server));
                 ScreenModule[] screenHolder = new ScreenModule[1];
                 registerSafe("screen", () -> { screenHolder[0] = new ScreenModule(server); screenHolder[0].register(server); });
                 registerSafe("telemetry", () -> new TelemetryModule(server).register(server));

@@ -24,40 +24,59 @@
     <Grid ColumnDefinitions="320,16,*">
       <!-- your remote apps -->
       <Border Classes="card" ClipToBounds="True">
-        <Panel>
-          <ListBox x:Name="AppList" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Background="Transparent" Classes="plain">
-            <ListBox.ContextMenu>
-              <ContextMenu>
-                <MenuItem Header="{l:T 'Open'}" Command="{Binding OpenCommand}" />
-                <MenuItem Header="{l:T 'Open in browser'}" Command="{Binding OpenInBrowserCommand}" />
-                <MenuItem Header="{Binding SelectedShortcutLabel}" Command="{Binding ShortcutCommand}" IsEnabled="{Binding CanCreateShortcuts}" />
-                <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportSelectedCommand}" />
-                <Separator />
-                <MenuItem Header="{l:T 'Read the icon again'}" Command="{Binding ReloadIconCommand}" />
-                <MenuItem Header="{l:T 'Forget the window’s place'}" Command="{Binding ForgetPlaceCommand}" IsVisible="{Binding SelectedHasPlace}" />
-                <Separator />
-                <MenuItem Classes="danger" Header="{l:T 'Remove…'}" Command="{Binding RemoveCommand}" />
-              </ContextMenu>
-            </ListBox.ContextMenu>
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:RemoteAppItem">
-                <Grid ColumnDefinitions="Auto,*" Margin="2,4">
-                  <Image Width="40" Height="40" Source="{Binding Icon}" RenderOptions.BitmapInterpolationMode="HighQuality" />
-                  <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="1">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Classes="small" Text="{Binding DeviceText}" Foreground="{Binding DeviceBrush}" TextTrimming="CharacterEllipsis" />
-                    <ProgressBar Height="2" MinHeight="2" IsIndeterminate="True" IsVisible="{Binding IsOpening}" Margin="0,3,0,0" />
-                  </StackPanel>
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <StackPanel IsVisible="{Binding IsEmpty}" VerticalAlignment="Center" Margin="24" Spacing="8">
-            <TextBlock HorizontalAlignment="Center" FontWeight="SemiBold" Text="{l:T 'No remote apps yet'}" />
-            <TextBlock Classes="dim" TextAlignment="Center" TextWrapping="Wrap"
-                       Text="{l:T 'Click “Add an app…” and pick an app of a connected device. You can also add one from a device’s app manager.'}" />
-          </StackPanel>
-        </Panel>
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="10,8,10,8" IsVisible="{Binding HasMultipleItems}">
+            <TextBlock Classes="small" VerticalAlignment="Center" Text="{l:T 'Sort'}" />
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding SortChoices}" SelectedItem="{Binding SelectedSort}" />
+          </Grid>
+          <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource BorderBrush}" IsVisible="{Binding HasMultipleItems}" />
+          <Panel>
+            <ListBox x:Name="AppList" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Background="Transparent" Classes="plain">
+              <ListBox.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="{l:T 'Open'}" Command="{Binding OpenCommand}" />
+                  <MenuItem Header="{l:T 'Open in browser'}" Command="{Binding OpenInBrowserCommand}" />
+                  <MenuItem Header="{l:T 'Screenshot'}" Command="{Binding ScreenshotCommand}" />
+                  <MenuItem Header="{Binding ScrollingScreenshotMenuLabel}" Command="{Binding ScrollingScreenshotCommand}" />
+                  <MenuItem Header="{Binding SelectedShortcutLabel}" Command="{Binding ShortcutCommand}" IsEnabled="{Binding CanCreateShortcuts}" />
+                  <MenuItem Header="{l:T 'Export connections…'}" Command="{Binding ExportSelectedCommand}" />
+                  <Separator />
+                  <MenuItem Header="{l:T 'Read the icon again'}" Command="{Binding ReloadIconCommand}" />
+                  <MenuItem Header="{l:T 'Forget the window’s place'}" Command="{Binding ForgetPlaceCommand}" IsVisible="{Binding SelectedHasPlace}" />
+                  <Separator />
+                  <MenuItem Header="{l:T 'Move up'}" Command="{Binding MoveUpCommand}" />
+                  <MenuItem Header="{l:T 'Move down'}" Command="{Binding MoveDownCommand}" />
+                  <Separator />
+                  <MenuItem Classes="danger" Header="{l:T 'Remove…'}" Command="{Binding RemoveCommand}" />
+                </ContextMenu>
+              </ListBox.ContextMenu>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:RemoteAppItem">
+                  <Grid ColumnDefinitions="Auto,*" Margin="2,4">
+                    <Image Width="40" Height="40" Source="{Binding Icon}" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="1">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Border Grid.Column="1" Background="{DynamicResource WorkBadgeBrush}" CornerRadius="4" Padding="5,1"
+                                VerticalAlignment="Center" IsVisible="{Binding HasProfileBadge}">
+                          <TextBlock Text="{Binding ProfileBadge}" FontSize="11" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource AmberBrush}" />
+                        </Border>
+                      </Grid>
+                      <TextBlock Classes="small" Text="{Binding DeviceText}" Foreground="{Binding DeviceBrush}" TextTrimming="CharacterEllipsis" />
+                      <ProgressBar Height="2" MinHeight="2" IsIndeterminate="True" IsVisible="{Binding IsOpening}" Margin="0,3,0,0" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel IsVisible="{Binding IsEmpty}" VerticalAlignment="Center" Margin="24" Spacing="8">
+              <TextBlock HorizontalAlignment="Center" FontWeight="SemiBold" Text="{l:T 'No remote apps yet'}" />
+              <TextBlock Classes="dim" TextAlignment="Center" TextWrapping="Wrap"
+                         Text="{l:T 'Click “Add an app…” and pick an app of a connected device. You can also add one from a device’s app manager.'}" />
+            </StackPanel>
+          </Panel>
+        </DockPanel>
       </Border>
 
       <!-- the selected app: open, shortcut, settings -->
@@ -67,9 +86,16 @@
           <Grid ColumnDefinitions="Auto,*">
             <Image Width="72" Height="72" Source="{Binding Icon}" RenderOptions.BitmapInterpolationMode="HighQuality" VerticalAlignment="Top" />
             <StackPanel Grid.Column="1" Margin="16,0,0,0" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <Border Background="{DynamicResource WorkBadgeBrush}" CornerRadius="4" Padding="6,2"
+                        VerticalAlignment="Center" IsVisible="{Binding HasProfileBadge}">
+                  <TextBlock Text="{Binding ProfileBadge}" FontSize="11" FontWeight="SemiBold"
+                             Foreground="{DynamicResource AmberBrush}" />
+                </Border>
+              </StackPanel>
               <TextBlock Classes="small" Text="{Binding DeviceText}" Foreground="{Binding DeviceBrush}" />
-              <TextBlock Classes="small" Text="{Binding App.Package}" />
+              <TextBlock Classes="small" Text="{Binding PackageText}" />
             </StackPanel>
           </Grid>
 
@@ -77,6 +103,14 @@
             <WrapPanel ItemSpacing="8" LineSpacing="8">
               <Button Classes="accent" Content="{Binding OpenButtonText}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenCommand}" />
               <Button Content="{l:T 'Open in browser'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).OpenInBrowserCommand}" />
+              <DropDownButton Content="{l:T 'Screenshot'}">
+                <DropDownButton.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                    <MenuItem Header="{l:T 'Screenshot'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ScreenshotCommand}" />
+                    <MenuItem Header="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ScrollingScreenshotMenuLabel}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ScrollingScreenshotCommand}" />
+                  </MenuFlyout>
+                </DropDownButton.Flyout>
+              </DropDownButton>
               <Button Content="{l:T 'Export connections…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).ExportSelectedCommand}" />
               <Button Classes="danger" Content="{l:T 'Remove…'}" Command="{Binding $parent[UserControl].((vm:RemoteAppsViewModel)DataContext).RemoveCommand}" />
             </WrapPanel>
@@ -152,7 +186,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Top" Spacing="10" Margin="0,0,0,10">
             <TextBlock Classes="heading" Text="{l:T 'Add an app'}" />
-            <Grid ColumnDefinitions="Auto,200,16,*">
+            <Grid ColumnDefinitions="Auto,190,Auto,*">
               <TextBlock Classes="label" VerticalAlignment="Center" Margin="0,0,8,0" Text="{l:T 'Device'}" />
               <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding AddDevices}" SelectedItem="{Binding AddDevice}">
                 <ComboBox.ItemTemplate>
@@ -161,7 +195,10 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <TextBox Grid.Column="3" PlaceholderText="{l:T 'Search apps'}" Text="{Binding AddFilter}" />
+              <ComboBox Grid.Column="2" Margin="10,0,0,0" MinWidth="130" MaxWidth="185"
+                        ItemsSource="{Binding AddProfiles}" SelectedItem="{Binding AddProfile}"
+                        IsVisible="{Binding HasMultipleProfiles}" />
+              <TextBox Grid.Column="3" Margin="12,0,0,0" PlaceholderText="{l:T 'Search apps'}" Text="{Binding AddFilter}" />
             </Grid>
             <TextBlock Classes="small" Text="{Binding AddMessage}" TextWrapping="Wrap" />
           </StackPanel>
@@ -176,7 +213,18 @@
                   <Grid ColumnDefinitions="Auto,*" Margin="2,2">
                     <Image Width="32" Height="32" Source="{Binding Icon}" RenderOptions.BitmapInterpolationMode="HighQuality" />
                     <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Border Background="{DynamicResource HeaderBrush}" CornerRadius="4" Padding="5,1"
+                                VerticalAlignment="Center" IsVisible="{Binding ShowPersonalBadge}">
+                          <TextBlock Text="{Binding ProfileBadge}" FontSize="11" Foreground="{DynamicResource DimBrush}" />
+                        </Border>
+                        <Border Background="{DynamicResource WorkBadgeBrush}" CornerRadius="4" Padding="5,1"
+                                VerticalAlignment="Center" IsVisible="{Binding ShowSecondaryBadge}">
+                          <TextBlock Text="{Binding ProfileBadge}" FontSize="11" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource AmberBrush}" />
+                        </Border>
+                      </StackPanel>
                       <TextBlock Classes="small" Text="{Binding Note}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                   </Grid>

@@ -91,9 +91,13 @@
                 ToolTip.Tip="{l:T 'Send this app back to the device’s own screen and close this window'}" AutomationProperties.Name="{l:T 'Send this app back to the device’s own screen and close this window'}">
           <Path Classes="icon" Data="M8 4 H16 V20 H8 Z M4 12 H12 M9 9 L12 12 L9 15" />
         </Button>
-        <Button Classes="tool" Command="{Binding ScreenshotCommand}" IsVisible="{Binding IsPrimary}"
+        <Button Classes="tool" Command="{Binding ScreenshotCommand}"
                 ToolTip.Tip="{l:T 'Screenshot to this computer (saved in Documents\Paneless and shown in Explorer)'}" AutomationProperties.Name="{l:T 'Screenshot to this computer (saved in Documents\Paneless and shown in Explorer)'}">
           <Path Classes="icon" Data="M4 8 H8 L9.5 5.5 H14.5 L16 8 H20 V18.5 H4 Z M12 10 A3 3 0 1 1 11.99 10 Z" />
+        </Button>
+        <Button Classes="tool" Classes.on="{Binding IsScrollingScreenshot}" Command="{Binding ScrollingScreenshotCommand}"
+                ToolTip.Tip="{Binding ScrollingScreenshotTooltip}" AutomationProperties.Name="{l:T 'Scrolling screenshot'}">
+          <Path Classes="icon" Data="M5 4.5 H19 V12.5 M5 4.5 V19.5 H11.5 M16.5 11.5 V19.5 M13.5 16.5 L16.5 19.5 L19.5 16.5" />
         </Button>
         <Button Classes="tool" Classes.rec="{Binding IsRecording}" Command="{Binding RecordCommand}"
                 ToolTip.Tip="{l:T 'Record the screen to a video file (Documents\Paneless). Click again to stop.'}" AutomationProperties.Name="{l:T 'Record the screen to a video file (Documents\Paneless). Click again to stop.'}">

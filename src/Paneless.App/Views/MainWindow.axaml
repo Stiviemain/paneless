@@ -357,6 +357,9 @@
               <MenuItem Header="{l:T 'Files &amp; photos…'}" Command="{Binding FilesCommand}" />
               <MenuItem Header="{l:T 'Quick controls &amp; media…'}" Command="{Binding QuickControlsCommand}" />
               <Separator />
+              <MenuItem Header="{l:T 'Screenshot'}" Command="{Binding ScreenshotCommand}" />
+              <MenuItem Header="{Binding ScrollingScreenshotMenuLabel}" Command="{Binding ScrollingScreenshotCommand}" />
+              <Separator />
               <MenuItem Header="{l:T 'Send files or apps…'}" Command="{Binding SendFilesCommand}" />
               <MenuItem Header="{l:T 'Run a script…'}" Command="{Binding RunScriptCommand}" />
             </MenuFlyout>
@@ -467,6 +470,10 @@
                 <MenuItem Header="{l:T 'Apps…'}" Command="{Binding AppsCommand}" />
                 <MenuItem Header="{l:T 'Files &amp; photos…'}" Command="{Binding FilesCommand}" />
                 <MenuItem Header="{l:T 'Quick controls &amp; media…'}" Command="{Binding QuickControlsCommand}" />
+                <MenuItem Header="{l:T 'Screenshot'}">
+                  <MenuItem Header="{l:T 'Screenshot'}" Command="{Binding ScreenshotCommand}" />
+                  <MenuItem Header="{Binding ScrollingScreenshotMenuLabel}" Command="{Binding ScrollingScreenshotCommand}" />
+                </MenuItem>
                 <MenuItem Header="{l:T 'Transfer &amp; scripts'}">
                   <MenuItem Header="{l:T 'Send files or apps…'}" Command="{Binding SendFilesCommand}" />
                   <MenuItem Header="{l:T 'Run a script…'}" Command="{Binding RunScriptCommand}" />

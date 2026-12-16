@@ -5,12 +5,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Paneless.Core;
 
 /// <summary>Direct bridge to <c>scrcpy-server</c> over ADB forward TCP sockets (video H.264, audio Opus, control input),
 /// used to stream a device screen, second screen, or remote app into a local browser tab without opening a desktop window.</summary>
-public sealed class ScrcpyStreamSession : IAsyncDisposable
+public sealed partial class ScrcpyStreamSession : IAsyncDisposable
 {
     static string? _cachedServerVersion;
 
@@ -112,6 +113,10 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         _ = await adb.ShellAsync(serial, $"chmod 0444 {DeviceFileOps.ShellQuote(remoteJarPath)}", TimeSpan.FromSeconds(5));
     }
 
+    [GeneratedRegex(@"\(id=(\d+)\)")]
+    private static partial Regex DisplayIdPattern();
+    static readonly Regex DisplayIdRx = DisplayIdPattern();
+
     /// <summary>Starts <c>scrcpy-server</c> on <paramref name="serial"/>, connects video/audio/control sockets,
     /// optionally launches <paramref name="startPackage"/>, and returns a live session ready for streaming.</summary>
     public static async Task<ScrcpyStreamSession> StartAsync(
@@ -121,7 +126,8 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
         ScrcpyServerLaunchOptions options,
         string? startPackage = null,
         bool screenOff = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int startUserId = 0)
     {
         var serverJar = FindServerJar(tools)
                         ?? throw new FileNotFoundException(Text.T("scrcpy-server was not found next to scrcpy."));
@@ -167,10 +173,16 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
                 throw new InvalidOperationException(Text.T("Couldn't start scrcpy-server on the device."));
 
             var logBuf = new StringBuilder();
+            var displayIdTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             void AppendLog(string? line)
             {
                 if (string.IsNullOrWhiteSpace(line)) return;
                 lock (logBuf) { if (logBuf.Length < 4096) logBuf.AppendLine(line.Trim()); }
+                if (line.Contains("New display", StringComparison.Ordinal) && DisplayIdRx.Match(line) is { Success: true } m
+                    && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var did) && did > 0)
+                {
+                    displayIdTcs.TrySetResult(did);
+                }
             }
             proc.OutputDataReceived += (_, e) => AppendLog(e.Data);
             proc.ErrorDataReceived += (_, e) => AppendLog(e.Data);
@@ -217,7 +229,26 @@ public sealed class ScrcpyStreamSession : IAsyncDisposable
             }
 
             if (!string.IsNullOrWhiteSpace(startPackage))
-                await session.SendControlAsync(ScrcpyProtocol.EncodeStartApp(startPackage.Trim()), ct);
+            {
+                if (startUserId <= 0)
+                {
+                    await session.SendControlAsync(ScrcpyProtocol.EncodeStartApp(startPackage.Trim()), ct);
+                }
+                else
+                {
+                    using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    waitCts.CancelAfter(TimeSpan.FromSeconds(5));
+                    int displayId;
+                    try { displayId = await displayIdTcs.Task.WaitAsync(waitCts.Token); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new InvalidOperationException(Text.T("Couldn't start the app in the work profile."));
+                    }
+                    var (ok, err) = await adb.LaunchAppOnDisplayAsync(serial, startPackage.Trim(), displayId, startUserId, ct);
+                    if (!ok)
+                        throw new InvalidOperationException(err ?? Text.T("Couldn't start the app in the work profile."));
+                }
+            }
 
             if (screenOff)
                 await session.SendControlAsync(ScrcpyProtocol.EncodeSetDisplayPower(false), ct);

@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Paneless.App.Services;
 using Paneless.Core;
 
 namespace Paneless.App.ViewModels;
@@ -266,6 +267,94 @@ public sealed partial class MainViewModel
     {
         if (One is not { CanMirror: true } r) { SetStatus(Loc.T("Select one available device first."), StatusKind.Warn); return; }
         ShowControls?.Invoke(r);
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScrollingScreenshotMenuLabel))]
+    public partial bool IsScrollingScreenshot { get; set; }
+    CancellationTokenSource? _scrollShotCts;
+    public string ScrollingScreenshotMenuLabel => IsScrollingScreenshot
+        ? Loc.T("Stop scrolling screenshot")
+        : Loc.T("Scrolling screenshot");
+
+    Func<nint> MirrorHwndFor(string serial) => () =>
+    {
+        if (!OperatingSystem.IsWindows()) return 0;
+        var session = _s.Mirrors?.Sessions.FirstOrDefault(s => s.Serial == serial && s.Kind == SessionKind.Mirror);
+        if (session == null) return 0;
+        try { session.Process.Refresh(); return session.Process.MainWindowHandle; }
+        catch { return 0; }
+    };
+
+    [RelayCommand]
+    async Task ScreenshotAsync()
+    {
+        if (One is not { CanMirror: true } r) { SetStatus(Loc.T("Select one available device first."), StatusKind.Warn); return; }
+        if (_s.Demo) { SetStatus(Loc.F("Demo mode: would take a screenshot of {0}.", r.Name), StatusKind.Ok); return; }
+        if (_s.Adb == null) return;
+        var serial = await _s.Directory!.ConnectAsync(r);
+        if (serial == null) { SetStatus(Loc.F("Couldn't connect to {0}.", r.Name), StatusKind.Error); return; }
+
+        SetStatus(Loc.F("Taking a screenshot of {0}…", r.Name));
+        var (png, _, err) = await ScreenshotService.CaptureSingleAsync(_s.Adb, serial, displayId: 0, MirrorHwndFor(serial));
+        if (png == null) { SetStatus(err ?? Loc.T("Screenshot failed: the device didn't send an image."), StatusKind.Warn); return; }
+        try
+        {
+            var file = await ScreenshotService.SaveAsync(r.Name, png, scrolling: false);
+            SetStatus(Loc.F("Screenshot saved: {0}", file), StatusKind.Ok);
+            Reveal.File(file);
+        }
+        catch (Exception ex) { SetStatus(Loc.T("Couldn't save the screenshot: ") + ex.Message, StatusKind.Error); }
+    }
+
+    [RelayCommand]
+    async Task ScrollingScreenshotAsync()
+    {
+        if (IsScrollingScreenshot)
+        {
+            _scrollShotCts?.Cancel();
+            return;
+        }
+        if (One is not { CanMirror: true } r) { SetStatus(Loc.T("Select one available device first."), StatusKind.Warn); return; }
+        if (_s.Demo) { SetStatus(Loc.F("Demo mode: would take a scrolling screenshot of {0}.", r.Name), StatusKind.Ok); return; }
+        if (_s.Adb == null) return;
+        var serial = await _s.Directory!.ConnectAsync(r);
+        if (serial == null) { SetStatus(Loc.F("Couldn't connect to {0}.", r.Name), StatusKind.Error); return; }
+
+        IsScrollingScreenshot = true;
+        using var cts = new CancellationTokenSource();
+        _scrollShotCts = cts;
+        try
+        {
+            SetStatus(Loc.F("Capturing scrolling screenshot of {0}…", r.Name));
+            var res = await ScreenshotService.CaptureScrollingAsync(
+                _s.Adb,
+                serial,
+                displayId: 0,
+                control: null,
+                fallbackWindow: MirrorHwndFor(serial),
+                onProgress: (pages, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsScrollingScreenshot)
+                        SetStatus(Loc.F("Capturing scrolling screenshot (page {0})… Click again to finish.", pages));
+                }),
+                ct: cts.Token);
+
+            if (res.Png == null)
+            {
+                SetStatus(res.Error ?? Loc.T("Screenshot failed: the device didn't send an image."), StatusKind.Warn);
+                return;
+            }
+            var file = await ScreenshotService.SaveAsync(r.Name, res.Png, scrolling: true);
+            SetStatus(Loc.F("Scrolling screenshot saved ({0}): {1}", Loc.Count(res.Pages, "{0} page", "{0} pages"), file), StatusKind.Ok);
+            Reveal.File(file);
+        }
+        catch (Exception ex) { SetStatus(Loc.T("Couldn't save the screenshot: ") + ex.Message, StatusKind.Error); }
+        finally
+        {
+            if (_scrollShotCts == cts) _scrollShotCts = null;
+            IsScrollingScreenshot = false;
+        }
     }
 
     [RelayCommand]

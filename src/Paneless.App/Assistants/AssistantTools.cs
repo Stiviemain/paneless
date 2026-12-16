@@ -626,12 +626,20 @@ public sealed class AssistantTools
                 var arr = new JsonArray();
                 foreach (var app in _s.RemoteApps.All.Where(a => AccessOf(a.DeviceId) != AssistantAccess.Off))
                 {
-                    arr.Add(new JsonObject
+                    var entry = new JsonObject
                     {
                         ["id"] = app.Id, ["name"] = app.Name, ["package"] = app.Package,
                         ["device"] = _main.DeviceNameFor(app), ["device_id"] = app.DeviceId,
                         ["shape"] = app.Shape, ["open"] = _s.Mirrors?.RemoteAppSession(app.Id) != null,
-                    });
+                        ["user_id"] = app.UserId,
+                    };
+                    if (app.UserId > 0)
+                    {
+                        entry["profile"] = string.IsNullOrWhiteSpace(app.ProfileName)
+                            ? (string.IsNullOrWhiteSpace(app.ProfileKind) ? $"user {app.UserId}" : app.ProfileKind)
+                            : app.ProfileName;
+                    }
+                    arr.Add(entry);
                 }
                 return Task.FromResult(ToolResult.Json(arr));
             });

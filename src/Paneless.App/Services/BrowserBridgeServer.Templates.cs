@@ -11,7 +11,7 @@ namespace Paneless.App.Services;
 public sealed partial class BrowserBridgeServer
 {
     string BuildCsp(string nonce) =>
-        $"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:{_port} ws://localhost:{_port}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+        $"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:{_port} ws://localhost:{_port}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
     (string Html, string Csp) BuildHubHtml()
     {
@@ -134,6 +134,7 @@ public sealed partial class BrowserBridgeServer
             kind = kindParam,
             id = targetId,
             token = _wsToken,
+            title,
             resizable,
             connecting = Loc.T("Connecting…"),
             live = Loc.T("Live"),
@@ -144,6 +145,12 @@ public sealed partial class BrowserBridgeServer
             home = Loc.T("Home"),
             recents = Loc.T("Recents"),
             audio = Loc.T("Sound"),
+            screenshot = Loc.T("Screenshot"),
+            scrollShot = Loc.T("Scrolling screenshot"),
+            scrollShotStop = Loc.T("Stop scrolling screenshot"),
+            scrollShotProgress = Loc.T("Capturing scrolling screenshot (page {0})…"),
+            scrollShotDone = Loc.T("Scrolling screenshot saved ({0} pages)."),
+            screenshotSaved = Loc.T("Screenshot saved."),
             fit = Loc.T("Fit window"),
             reconnect = Loc.T("Reconnect"),
             fullscreen = Loc.T("Fullscreen"),
@@ -191,6 +198,8 @@ public sealed partial class BrowserBridgeServer
                   <button id="btnHome" title="Home">⌂</button>
                   <button id="btnRecents">▢</button>
                   <button id="btnAudio" class="on">🔊</button>
+                  <button id="btnShot">📷</button>
+                  <button id="btnScrollShot">↕</button>
                   <button id="btnFit" style="display:none">↔</button>
                   <button id="btnReconnect">↻</button>
                   <button id="btnFull">⛶</button>
@@ -215,6 +224,8 @@ public sealed partial class BrowserBridgeServer
                   const btnHome = document.getElementById('btnHome');
                   const btnRecents = document.getElementById('btnRecents');
                   const btnAudio = document.getElementById('btnAudio');
+                  const btnShot = document.getElementById('btnShot');
+                  const btnScrollShot = document.getElementById('btnScrollShot');
                   const btnFit = document.getElementById('btnFit');
                   const btnReconnect = document.getElementById('btnReconnect');
                   const btnFull = document.getElementById('btnFull');
@@ -223,6 +234,8 @@ public sealed partial class BrowserBridgeServer
                   btnHome.title = cfg.home;
                   btnRecents.title = cfg.recents;
                   btnAudio.title = cfg.audio;
+                  btnShot.title = cfg.screenshot;
+                  btnScrollShot.title = cfg.scrollShot;
                   btnFit.title = cfg.fit;
                   btnReconnect.title = cfg.reconnect;
                   btnFull.title = cfg.fullscreen;
@@ -576,6 +589,176 @@ public sealed partial class BrowserBridgeServer
                     btnAudio.textContent = audioMuted ? '🔇' : '🔊';
                     btnAudio.className = audioMuted ? '' : 'on';
                     if (!audioMuted) ensureAudioCtx();
+                  };
+                  function safePngName(scrolling) {
+                    const d = new Date();
+                    const p = n => String(n).padStart(2, '0');
+                    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+                    const clean = (cfg.title || 'paneless').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'paneless';
+                    return `${clean}${scrolling ? '-scroll' : ''}-${stamp}.png`;
+                  }
+                  function downloadCanvas(c, name) {
+                    c.toBlob(blob => {
+                      if (!blob) return;
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = name;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    }, 'image/png');
+                  }
+                  btnShot.onclick = () => {
+                    if (canvas.width < 16 || canvas.height < 16) return;
+                    downloadCanvas(canvas, safePngName(false));
+                    setStatus(cfg.screenshotSaved, 'live');
+                  };
+
+                  let scrollActive = false, scrollCancel = false;
+                  const sleep = ms => new Promise(r => setTimeout(r, ms));
+                  function rowSignatures(img) {
+                    const cols = 36, w = img.width, h = img.height, d = img.data;
+                    const xStart = Math.max(0, Math.round(w * 0.03));
+                    const xEnd = Math.max(xStart + 1, Math.round(w * 0.95));
+                    const span = Math.max(1, xEnd - xStart);
+                    const xs = new Int32Array(cols);
+                    for (let i = 0; i < cols; i++) xs[i] = Math.min(w - 1, xStart + Math.floor(i * span / (cols - 1)));
+                    const sig = new Uint8Array(h * cols * 3);
+                    for (let y = 0; y < h; y++) {
+                      const rb = y * w * 4, sb = y * cols * 3;
+                      for (let i = 0; i < cols; i++) {
+                        const px = rb + xs[i] * 4, s = sb + i * 3;
+                        sig[s] = d[px]; sig[s + 1] = d[px + 1]; sig[s + 2] = d[px + 2];
+                      }
+                    }
+                    return sig;
+                  }
+                  function rowMad(a, ra, b, rb) {
+                    const rw = 108, ao = ra * rw, bo = rb * rw;
+                    let sum = 0;
+                    for (let i = 0; i < rw; i++) sum += Math.abs(a[ao + i] - b[bo + i]);
+                    return sum / rw;
+                  }
+                  function bandMad(a, sa, b, sb, h, samples) {
+                    if (h <= 0) return 999;
+                    const n = Math.min(h, samples);
+                    let tot = 0;
+                    for (let i = 0; i < n; i++) {
+                      const off = n === 1 ? 0 : Math.floor(i * (h - 1) / (n - 1));
+                      tot += rowMad(a, sa + off, b, sb + off);
+                    }
+                    return tot / n;
+                  }
+                  async function slowDragUp() {
+                    const pid = 1001, x = Math.floor(screenW / 2);
+                    const y1 = Math.floor(screenH * 0.76), y2 = Math.floor(screenH * 0.28);
+                    let ly = y1;
+                    send({ type: 'touch', action: 0, pointerId: pid, x, y: y1, w: screenW, h: screenH, actionButton: 0, buttons: 0 });
+                    try {
+                      const steps = 18, stepMs = 30;
+                      for (let i = 1; i <= steps; i++) {
+                        if (scrollCancel) break;
+                        await sleep(stepMs);
+                        const eased = 1 - Math.pow(1 - i / steps, 1.6);
+                        ly = Math.round(y1 + (y2 - y1) * eased);
+                        send({ type: 'touch', action: 2, pointerId: pid, x, y: ly, w: screenW, h: screenH, actionButton: 0, buttons: 0 });
+                      }
+                      await sleep(80);
+                    } finally {
+                      send({ type: 'touch', action: 1, pointerId: pid, x, y: ly, w: screenW, h: screenH, actionButton: 0, buttons: 0 });
+                    }
+                  }
+                  btnScrollShot.onclick = async () => {
+                    if (scrollActive) { scrollCancel = true; return; }
+                    if (canvas.width < 16 || canvas.height < 16) return;
+                    scrollActive = true;
+                    scrollCancel = false;
+                    btnScrollShot.className = 'on';
+                    btnScrollShot.title = cfg.scrollShotStop;
+                    try {
+                      const w = canvas.width, h = canvas.height, maxH = 24000;
+                      const slices = [{ img: ctx.getImageData(0, 0, w, h), srcY: 0, height: h }];
+                      let prevSig = rowSignatures(slices[0].img), totalH = h, pages = 1;
+                      setStatus(cfg.scrollShotProgress.replace('{0}', pages), 'live');
+                      for (let step = 1; step <= 25 && !scrollCancel && totalH < maxH; step++) {
+                        await slowDragUp();
+                        if (scrollCancel) break;
+                        await sleep(400);
+                        if (canvas.width !== w || canvas.height !== h) break;
+                        const currImg = ctx.getImageData(0, 0, w, h);
+                        const currSig = rowSignatures(currImg);
+                        let stTop = 0, stBot = 0;
+                        while (stTop < Math.floor(h * 0.35) && rowMad(prevSig, stTop, currSig, stTop) <= 2.5) stTop++;
+                        while (stBot < Math.floor(h * 0.30) && rowMad(prevSig, h - 1 - stBot, currSig, h - 1 - stBot) <= 2.5) stBot++;
+                        let bTop = stTop, bBot = h - stBot, bH = bBot - bTop;
+                        if (bH < Math.max(64, Math.floor(h / 5))) { stTop = 0; stBot = 0; bTop = 0; bBot = h; bH = h; }
+                        if (bandMad(prevSig, bTop, currSig, bTop, bH, 28) <= 2.0) break;
+                        const minDy = Math.max(8, Math.floor(bH / 40)), maxDy = bH - Math.max(32, Math.floor(bH / 6));
+                        if (maxDy < minDy) break;
+                        const cands = [];
+                        for (let dy = minDy; dy <= maxDy; dy += 2) {
+                          const m = bandMad(prevSig, bTop + dy, currSig, bTop, bH - dy, 24);
+                          if (cands.length < 8) cands.push({ dy, m });
+                          else {
+                            let wi = 0;
+                            for (let k = 1; k < 8; k++) if (cands[k].m > cands[wi].m) wi = k;
+                            if (m < cands[wi].m) cands[wi] = { dy, m };
+                          }
+                        }
+                        let bestDy = -1, bestMad = 999;
+                        const seen = new Set(), refined = [];
+                        for (const c of cands) {
+                          for (let d = -3; d <= 3; d++) {
+                            const dy = Math.max(minDy, Math.min(maxDy, c.dy + d));
+                            if (seen.has(dy)) continue;
+                            seen.add(dy);
+                            let tot = 0, cnt = 0;
+                            for (let r = 0; r < bH - dy; r += 2) { tot += rowMad(prevSig, bTop + dy + r, currSig, bTop + r); cnt++; }
+                            const m = cnt ? tot / cnt : 999;
+                            refined.push({ dy, m });
+                            if (m < bestMad) { bestMad = m; bestDy = dy; }
+                          }
+                        }
+                        if (bestDy < 0 || bestMad > 15.0) break;
+                        for (const r of refined) if (r.m <= bestMad + 0.5 && r.dy < bestDy) bestDy = r.dy;
+                        const fTrim = h - bBot;
+                        if (fTrim > 0 && slices.length) {
+                          const last = slices[slices.length - 1];
+                          const trim = Math.min(fTrim, last.height);
+                          if (trim === last.height) slices.pop(); else last.height -= trim;
+                          totalH -= trim;
+                        }
+                        const srcY = bBot - bestDy;
+                        const addH = Math.min(h - srcY, maxH - totalH);
+                        if (addH <= 0) break;
+                        slices.push({ img: currImg, srcY, height: addH });
+                        totalH += addH;
+                        prevSig = currSig;
+                        pages++;
+                        setStatus(cfg.scrollShotProgress.replace('{0}', pages), 'live');
+                      }
+                      const out = document.createElement('canvas');
+                      out.width = w; out.height = totalH;
+                      const octx = out.getContext('2d');
+                      const tmp = document.createElement('canvas');
+                      tmp.width = w; tmp.height = h;
+                      const tctx = tmp.getContext('2d');
+                      let dstY = 0;
+                      for (const s of slices) {
+                        tctx.putImageData(s.img, 0, 0);
+                        octx.drawImage(tmp, 0, s.srcY, w, s.height, 0, dstY, w, s.height);
+                        dstY += s.height;
+                      }
+                      downloadCanvas(out, safePngName(true));
+                      setStatus(cfg.scrollShotDone.replace('{0}', pages), 'live');
+                    } finally {
+                      scrollActive = false;
+                      scrollCancel = false;
+                      btnScrollShot.className = '';
+                      btnScrollShot.title = cfg.scrollShot;
+                    }
                   };
                   btnFit.onclick = () => {
                     const rw = Math.max(320, Math.min(3840, Math.round(stage.clientWidth - 16) & ~15));

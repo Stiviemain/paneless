@@ -150,6 +150,7 @@ if (args.Contains("--groups"))
     srcData.Settings.OnboardingCompleted = true;
     srcData.Settings.BrowserServerKeepReady = true;
     srcData.Settings.BrowserServerPort = 48123;
+    srcData.Settings.RemoteAppsSort = RemoteAppSorter.NameAsc;
     srcData.Known["SN1"] = new KnownDevice { Name = "Pixel 11 Pro", Model = "Pixel 11 Pro", Type = "Phone" };
     srcData.Unlock["SN1"] = new UnlockEntry { Secret = "TOP_SECRET_NEVER_EXPORT", Enabled = true };
     var srcScripts = new ScriptStore([new AdbScript { Id = "s1", Name = "Ping", Commands = "shell echo hi" }], persist: false);
@@ -159,7 +160,7 @@ if (args.Contains("--groups"))
     var srcAlerts = new AlertStore(new AlertData { Events = [new AlertEvent { Device = "Pixel", Text = "transient" }] }, persist: false);
     var srcGroups = new GroupStore(new GroupData { Groups = [new DeviceGroup { Name = "Home", Members = ["SN1"] }] }, persist: false);
     var srcProfiles = new ProfileStore(new Dictionary<string, DeviceProfile> { ["SN1"] = new() { BitrateMbps = 16 } }, persist: false);
-    var srcRemote = new RemoteAppStore([new RemoteApp { Id = "ra1", DeviceId = "SN1", Package = "com.example.app", Name = "Example", OpenInBrowser = true }], persist: false);
+    var srcRemote = new RemoteAppStore([new RemoteApp { Id = "ra1", DeviceId = "SN1", Package = "com.example.app", Name = "Example", OpenInBrowser = true, UserId = 10, ProfileName = "Work profile", ProfileKind = "work" }], persist: false);
 
     // 11a. App-settings-only export omits devices and never contains unlock secrets.
     var onlySettingsJson = SettingsBackup.ExportJson(
@@ -184,6 +185,7 @@ if (args.Contains("--groups"))
     SettingsBackup.ApplyTo(parsedOnly!, dstData, dstScripts, dstKeymaps, dstRecipes, dstSchedules, dstAlerts, dstGroups, dstProfiles, dstRemote);
     Check(dstData.Settings.BitrateMbps == 24 && dstData.Settings.VideoCodec == "h265" && dstData.Settings.ClipboardSync && !dstData.Settings.DisconnectInBackground
           && dstData.Settings.OnboardingCompleted
+          && dstData.Settings.RemoteAppsSort == RemoteAppSorter.NameAsc
           && dstScripts.Mine.Count == 1 && dstData.Known.ContainsKey("KEEP") && dstGroups.Groups.Single().Name == "KeepGroup",
         "settings-only import updates settings/scripts without touching existing devices or groups");
 
@@ -197,7 +199,7 @@ if (args.Contains("--groups"))
     Check(dstData.Known.ContainsKey("SN1") && !dstData.Known.ContainsKey("KEEP")
           && dstGroups.Groups.Single().Name == "Home"
           && dstProfiles.Get("SN1")?.BitrateMbps == 16
-          && dstRemote.All.Single() is { Package: "com.example.app", OpenInBrowser: true }
+          && dstRemote.All.Single() is { Package: "com.example.app", OpenInBrowser: true, UserId: 10, ProfileName: "Work profile", ProfileKind: "work" }
           && dstData.Settings.BrowserServerKeepReady && dstData.Settings.BrowserServerPort == 48123
           && dstKeymaps.Data.ActiveProfile.GetValueOrDefault("SN1") == "k1",
         "full import restores devices, groups, profiles, remote apps (incl. OpenInBrowser/browser server) and keymap assignments");
@@ -214,10 +216,11 @@ if (args.Contains("--groups"))
           "Settings": {
             "UpdateSource": "http://evil.example/payload",
             "AssistantsEnabled": true,
-            "AssistantConfirm": false
+            "AssistantConfirm": false,
+            "RemoteAppsSort": "bogus-sort-mode"
           },
           "Scripts": [{ "Name": "S", "Commands": "shell id", "Confirm": false }],
-          "RemoteApps": [{ "Id": "../evil", "Name": "Evil", "Package": "com.evil", "Shortcuts": ["C:\\Windows\\System32\\cmd.exe"] }]
+          "RemoteApps": [{ "Id": "../evil", "Name": "Evil", "Package": "com.evil", "UserId": -5, "Shortcuts": ["C:\\Windows\\System32\\cmd.exe"] }]
         }
         """;
     Check(SettingsBackup.TryParse(hostileJson, out var parsedHostile, out _) && parsedHostile != null, "hostile backup parses for sanitization test");
@@ -225,8 +228,10 @@ if (args.Contains("--groups"))
     Check(dstData.Settings.UpdateSource == "https://safe.example/feed"
           && !dstData.Settings.AssistantsEnabled
           && dstData.Settings.AssistantConfirm
+          && dstData.Settings.RemoteAppsSort == RemoteAppSorter.Custom
           && dstScripts.Mine.Single().Confirm
           && dstRemote.All.Single().Shortcuts.Count == 0
+          && dstRemote.All.Single().UserId == 0
           && RemoteApp.IsValidId(dstRemote.All.Single().Id),
         "SettingsBackup.ApplyTo blocks UpdateSource hijack, AI escalation, unconfirmed scripts, and shortcut/id tampering");
 
@@ -675,8 +680,31 @@ if (args.Contains("--remote-apps"))
           && desktopText.Contains("X-GNOME-Autostart-enabled=true\n"),
           "DesktopEntry.Build renders clean LF-terminated Freedesktop desktop files");
 
-    var listed = AdbClient.ParseLauncherApps("com.b.music\tMusic\r\nno application stand-in: x\ncom.a.chat\tChat\nbad line\ncom.c.empty\t\n");
-    Check(listed.Count == 3 && listed[0].Name == "Chat" && listed.Any(x => x.Package == "com.c.empty" && x.Name == "com.c.empty"), "the helper's app list is read, other output ignored");
+    var listed = AdbClient.ParseLauncherApps("com.b.music\tMusic\r\nno application stand-in: x\ncom.a.chat\tChat\t10\twork\tShelter\ncom.a.chat\tChat\nbad line\ncom.c.empty\t\n");
+    Check(listed.Count == 4 && listed[0].Package == "com.a.chat" && listed[0].UserId == 0 && listed[1].Package == "com.a.chat" && listed[1].UserId == 10
+          && listed[1].ProfileKind == "work" && listed[1].ProfileName == "Shelter"
+          && listed.Any(x => x.Package == "com.c.empty" && x.Name == "com.c.empty"),
+          "the helper's app list parses both personal and secondary-profile entries sorted by name then userId");
+
+    var usersParsed = AdbClient.ParseUsers("Users:\n\tUserInfo{0:Owner:4c13} running\n\tUserInfo{10:Work profile:1030} running\n\tUserInfo{11:Guest:14}\n\tUserInfo{999:MultiApp:20001010} running\n");
+    Check(usersParsed.Count == 3 && usersParsed[0].UserId == 0 && usersParsed[1] is { UserId: 10, Kind: "work", Name: "Work profile" }
+          && usersParsed[2] is { UserId: 999, Kind: "clone" } && usersParsed.All(u => u.UserId != 11),
+          "ParseUsers keeps personal, work profile, and clone users while skipping guest");
+
+    var launchCmd = AdbClient.BuildLaunchAppOnDisplayCommand("com.example.chat", 42, 10);
+    Check(launchCmd != null && launchCmd.Contains("app.paneless.helper.Main launch com.example.chat 10 42")
+          && launchCmd.Contains("wm set-display-windowing-mode -d 42 1")
+          && AdbClient.BuildLaunchAppOnDisplayCommand("bad;pkg", 42, 10) == null
+          && AdbClient.BuildLaunchAppOnDisplayCommand("com.example.chat", 0, 10) == null
+          && AdbClient.BuildLaunchAppOnDisplayCommand("com.example.chat", 42, -1) == null,
+          "BuildLaunchAppOnDisplayCommand builds safe profile-targeted launch command and rejects bad inputs");
+
+    var stackRes = new ProcessResult(false, false, 1, "java.lang.SecurityException: denied\n\tat android.os.Binder.execTransact(Binder.java:1301)");
+    var evalStack = AdbClient.EvaluateLaunchOutput(stackRes, "com.example.chat", 10);
+    var evalQuiet = AdbClient.EvaluateLaunchOutput(new ProcessResult(false, false, 1, "ERROR: Work profile is paused (quiet mode)."), "com.example.chat", 10);
+    Check(!evalStack.Ok && evalStack.Error!.Contains("java.lang.SecurityException: denied") && !evalStack.Error.Contains("Binder.execTransact")
+          && !evalQuiet.Ok && evalQuiet.Error!.Contains("work profile is turned on"),
+          "EvaluateLaunchOutput extracts root error instead of Binder stack frames and maps paused profile errors");
     var png = new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, 1, 2 };
     var icons = AdbClient.ParseIcons($"com.a.chat\tChat\t{Convert.ToBase64String(png)}\ncom.missing\t\t\ncom.bad\tBad\t!!notbase64\ncom.text\tText\t{Convert.ToBase64String("hello"u8.ToArray())}\n").ToList();
     Check(icons.Count == 1 && icons[0].Package == "com.a.chat" && icons[0].Png.SequenceEqual(png), "the helper's icons are read, broken ones skipped");
@@ -685,14 +713,40 @@ if (args.Contains("--remote-apps"))
     Check(ico.Length == 6 + 32 + 2 * png.Length && BitConverter.ToUInt16(ico, 2) == 1 && BitConverter.ToUInt16(ico, 4) == 2 && ico[6] == 16 && ico[22] == 0
           && BitConverter.ToInt32(ico, 6 + 12) == 38 && BitConverter.ToInt32(ico, 22 + 12) == 38 + png.Length, "the shortcut icon file is laid out right");
 
-    var store = new RemoteAppStore([new RemoteApp { Id = "x", DeviceId = "SN1", Package = "p" }], persist: false);
+    var store = new RemoteAppStore([
+        new RemoteApp { Id = "x", DeviceId = "SN1", Package = "p", UserId = 0 },
+        new RemoteApp { Id = "x_work", DeviceId = "SN1", Package = "p", UserId = 10, ProfileKind = "work", ProfileName = "Work profile" },
+    ], persist: false);
     var changed = 0; store.Changed += () => changed++; store.Save();
-    Check(store.Get("x") != null && store.Find("SN1", "p") != null && store.Find("SN2", "p") == null && changed == 1, "remote apps are found by device and package");
+    Check(store.Get("x") != null && store.Find("SN1", "p") is { Id: "x" } && store.Find("SN1", "p", 10) is { Id: "x_work" }
+          && store.Find("SN2", "p") == null && changed == 1, "remote apps are found by device, package, and user profile");
+
+    var sCustom = new[]
+    {
+        new RemoteApp { Id = "w1", DeviceId = "D2", Package = "c", Name = "Chat", UserId = 10 },
+        new RemoteApp { Id = "p1", DeviceId = "D2", Package = "a", Name = "Alpha", UserId = 0 },
+        new RemoteApp { Id = "p2", DeviceId = "D1", Package = "c", Name = "Chat", UserId = 0 },
+    };
+    string DevOf(RemoteApp r) => r.DeviceId == "D1" ? "Pixel" : "Tablet";
+    Check(RemoteAppSorter.Sort(sCustom, RemoteAppSorter.Custom, DevOf).Select(r => r.Id).SequenceEqual(["w1", "p1", "p2"])
+          && RemoteAppSorter.Sort(sCustom, RemoteAppSorter.NameAsc, DevOf).Select(r => r.Id).SequenceEqual(["p1", "p2", "w1"])
+          && RemoteAppSorter.Sort(sCustom, RemoteAppSorter.NameDesc, DevOf).Select(r => r.Id).SequenceEqual(["p2", "w1", "p1"])
+          && RemoteAppSorter.Sort(sCustom, RemoteAppSorter.Device, DevOf).Select(r => r.Id).SequenceEqual(["p2", "p1", "w1"])
+          && RemoteAppSorter.Sort(sCustom, RemoteAppSorter.Profile, DevOf).Select(r => r.Id).SequenceEqual(["p1", "p2", "w1"])
+          && RemoteAppSorter.Sort(sCustom, "unknown", DevOf).Select(r => r.Id).SequenceEqual(["w1", "p1", "p2"]),
+          "RemoteAppSorter orders by custom, A-Z, Z-A, device, and profile with tie-breakers");
     using (var helper = typeof(AdbClient).Assembly.GetManifestResourceStream("Paneless.Core.paneless-helper.jar"))
         Check(helper is { Length: > 1000 }, "the device helper is built into Paneless");
 
     // Embedded RemoteApp args: keeps configured shape, drops --flex-display / --always-on-top / desktop coords, adds --window-borderless.
     var embApp = new RemoteApp { Id = "app1", DeviceId = "SN1", Package = "com.example.book", Name = "Books", Shape = "phone", OnTop = true, Window = new WindowPlace { X = 100, Y = 50, W = 700, H = 1200 } };
+    var workApp = new RemoteApp { Id = "w1", DeviceId = "SN1", Package = "com.example.chat", Name = "Chat (Work)", UserId = 10, ProfileKind = "work", ProfileName = "Work profile" };
+    var waStandalone = workApp.ScrcpyArgs("Chat (Work)", quality);
+    var waEmbedded = workApp.ScrcpyArgs("Chat (Work)", quality, embedded: true);
+    Check(!waStandalone.Any(x => x.StartsWith("--start-app=")) && waStandalone.Any(x => x.StartsWith("--new-display=")) && waStandalone.Contains("--no-vd-system-decorations")
+          && !waEmbedded.Any(x => x.StartsWith("--start-app=")) && waEmbedded.Any(x => x.StartsWith("--new-display=")) && waEmbedded.Contains("--no-vd-system-decorations")
+          && embApp.ScrcpyArgs("Books", quality).Contains("--start-app=com.example.book"),
+          "secondary-profile RemoteApp omits --start-app= while keeping virtual display args; personal keeps --start-app=");
     var ea = embApp.ScrcpyArgs("Books", quality, embedded: true);
     Check(ea.Contains("--new-display=1072x1920/400") && ea.Contains("--window-borderless") && ea.Contains("--render-fit=letterbox") && ea.Contains("--no-audio")
           && !ea.Contains("--flex-display") && !ea.Contains("--always-on-top") && !ea.Any(x => x.StartsWith("--window-x")),
@@ -1079,6 +1133,7 @@ if (args.Contains("--helper"))
                             ["id"] = id, ["ok"] = true,
                             ["apps"] = new System.Text.Json.Nodes.JsonArray(
                                 new System.Text.Json.Nodes.JsonObject { ["package"] = "com.example.b", ["name"] = "Beta" },
+                                new System.Text.Json.Nodes.JsonObject { ["package"] = "com.example.a", ["name"] = "Alpha", ["userId"] = 10, ["profileKind"] = "work", ["profileName"] = "Shelter" },
                                 new System.Text.Json.Nodes.JsonObject { ["package"] = "com.example.a", ["name"] = "Alpha" }),
                         }, null, CancellationToken.None);
                         break;
@@ -1121,7 +1176,9 @@ if (args.Contains("--helper"))
     Check(client.Supports("apps") && client.Supports("echo_bin") && !client.Supports("nope"), "helper capabilities set");
 
     var apps = await client.GetLauncherAppsAsync();
-    Check(apps != null && apps.Count == 2 && apps[0].Name == "Alpha" && apps[1].Name == "Beta", "helper apps RPC sorts by name");
+    Check(apps != null && apps.Count == 3 && apps[0].Name == "Alpha" && apps[0].UserId == 0
+          && apps[1].Name == "Alpha" && apps[1].UserId == 10 && apps[1].ProfileKind == "work" && apps[1].ProfileName == "Shelter"
+          && apps[2].Name == "Beta", "helper apps RPC parses multi-profile entries and sorts by name then userId");
 
     var echo = await client.CallAsync("echo_bin", new System.Text.Json.Nodes.JsonObject { ["tag"] = "x" }, [10, 20, 30, 40]);
     Check(echo.Ok && echo.Data["len"]?.GetValue<int>() == 4 && echo.Binary.SequenceEqual(new byte[] { 40, 30, 20, 10 }), "helper binary round-trip");

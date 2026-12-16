@@ -22,11 +22,13 @@ import java.util.concurrent.TimeUnit;
  */
 public final class TasksModule {
     private final Context context;
+    private final AppsModule apps;
     private Object atm;
     private Object am;
 
-    public TasksModule(DaemonServer server) {
+    public TasksModule(DaemonServer server, AppsModule apps) {
         this.context = server.context();
+        this.apps = apps;
     }
 
     public void register(DaemonServer server) {
@@ -175,11 +177,13 @@ public final class TasksModule {
         return !("file".equals(scheme) || "content".equals(scheme) || "intent".equals(scheme) || "javascript".equals(scheme));
     }
 
+    @SuppressWarnings("unchecked")
     private DaemonServer.Result handleLaunch(JSONObject req) throws Exception {
         String pkg = req.optString("package", "").trim();
         String uri = req.optString("uri", "").trim();
         String action = req.optString("action", "").trim();
         int displayId = req.optInt("displayId", 0);
+        int userId = Math.max(0, req.optInt("userId", 0));
 
         if (pkg.isEmpty() && uri.isEmpty()) {
             return DaemonServer.Result.fail("Specify package or uri.");
@@ -197,6 +201,10 @@ public final class TasksModule {
         java.util.ArrayList<String> cmd = new java.util.ArrayList<>();
         cmd.add("am");
         cmd.add("start");
+        if (userId > 0) {
+            cmd.add("--user");
+            cmd.add(String.valueOf(userId));
+        }
         if (displayId > 0) {
             cmd.add("--display");
             cmd.add(String.valueOf(displayId));
@@ -210,12 +218,34 @@ public final class TasksModule {
                 cmd.add("-p");
                 cmd.add(pkg);
             }
+        } else if (userId > 0 && apps != null) {
+            String err = apps.launchAppForUser(pkg, userId, displayId);
+            if (err != null) return DaemonServer.Result.fail(err);
+            JSONObject res = new JSONObject();
+            res.put("output", "OK");
+            res.put("displayId", displayId);
+            return DaemonServer.Result.ok(res);
         } else {
             // Resolve launcher component for clean display-targeted start.
-            android.content.Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch != null && launch.getComponent() != null) {
+            ComponentName resolved = null;
+            if (userId > 0) {
+                try {
+                    android.content.Intent probe = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                            .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+                    PackageManager pm = context.getPackageManager();
+                    Method m = pm.getClass().getMethod("queryIntentActivitiesAsUser", android.content.Intent.class, int.class, int.class);
+                    List<android.content.pm.ResolveInfo> ris = (List<android.content.pm.ResolveInfo>) m.invoke(pm, probe, 0x00000200, userId);
+                    if (ris != null && !ris.isEmpty() && ris.get(0).activityInfo != null) {
+                        resolved = new ComponentName(ris.get(0).activityInfo.packageName, ris.get(0).activityInfo.name);
+                    }
+                } catch (Throwable ignored) { }
+            } else {
+                android.content.Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+                if (launch != null) resolved = launch.getComponent();
+            }
+            if (resolved != null) {
                 cmd.add("-n");
-                cmd.add(launch.getComponent().flattenToShortString());
+                cmd.add(resolved.flattenToShortString());
             } else {
                 cmd.add("-a");
                 cmd.add("android.intent.action.MAIN");

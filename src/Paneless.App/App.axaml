@@ -12,6 +12,7 @@
           <SolidColorBrush x:Key="HeaderBrush" Color="#ebedf2" />
           <SolidColorBrush x:Key="CodeBrush" Color="#eceef3" />
           <SolidColorBrush x:Key="BadgeBrush" Color="#e3edfc" />
+          <SolidColorBrush x:Key="WorkBadgeBrush" Color="#fef3e2" />
           <SolidColorBrush x:Key="LineBrush" Color="#d8dce4" />
           <SolidColorBrush x:Key="SelBrush" Color="#dce7fb" />
           <SolidColorBrush x:Key="HoverBrush" Color="#e5e8ef" />
@@ -30,6 +31,7 @@
           <SolidColorBrush x:Key="HeaderBrush" Color="#1b1c21" />
           <SolidColorBrush x:Key="CodeBrush" Color="#131418" />
           <SolidColorBrush x:Key="BadgeBrush" Color="#203252" />
+          <SolidColorBrush x:Key="WorkBadgeBrush" Color="#3b2b14" />
           <SolidColorBrush x:Key="LineBrush" Color="#33353d" />
           <SolidColorBrush x:Key="SelBrush" Color="#263a5e" />
           <SolidColorBrush x:Key="HoverBrush" Color="#272830" />

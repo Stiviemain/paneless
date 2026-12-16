@@ -249,7 +249,7 @@ public sealed partial class BrowserBridgeServer
 
             EnqueueJson(new { type = "status", state = "starting", message = Loc.T("Starting video stream…") });
 
-            scrcpy = await ScrcpyStreamSession.StartAsync(_s.Tools, _s.Adb, serial, launchOpts, startPkg, screenOff, ct);
+            scrcpy = await ScrcpyStreamSession.StartAsync(_s.Tools, _s.Adb, serial, launchOpts, startPkg, screenOff, ct, startUserId: remoteApp?.UserId ?? 0);
 
             // Wire all handlers before starting the read loops so the initial SessionMeta & SPS/PPS config packet are never missed.
             scrcpy.SessionMetaReceived += (w, h) =>

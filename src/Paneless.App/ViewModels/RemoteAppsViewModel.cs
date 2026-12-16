@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Paneless.App.Localization;
+using Paneless.App.Services;
 using Paneless.Core;
 
 namespace Paneless.App.ViewModels;
@@ -28,6 +29,18 @@ public sealed record AudioChoice(bool PlayOnPc, string Label)
 
 /// <summary>How a remote app opens by default: a native desktop window or a local browser tab.</summary>
 public sealed record OpenModeChoice(bool OpenInBrowser, string Label)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>Filter choice for Android user profiles in the Add-an-app view (null = all profiles).</summary>
+public sealed record ProfileFilterChoice(int? UserId, string Label)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>Sort mode choice for the configured Remote apps list.</summary>
+public sealed record RemoteAppSortChoice(string Value, string Label)
 {
     public override string ToString() => Label;
 }
@@ -89,6 +102,11 @@ public sealed partial class RemoteAppItem : ObservableObject
     public bool IsCustom => Shape.Value == "custom";
     public bool HasShortcut => App.Shortcuts.Count > 0;
     public bool HasPlace => App.Window != null;
+    public bool HasProfileBadge => App.UserId > 0;
+    public string ProfileBadge => RemoteAppsViewModel.ProfileShortLabel(App.UserId, App.ProfileKind, App.ProfileName);
+    public string PackageText => App.UserId > 0
+        ? $"{App.Package} · {Loc.F("{0} (user {1})", RemoteAppsViewModel.ProfileLongLabel(App.UserId, App.ProfileKind, App.ProfileName), App.UserId)}"
+        : App.Package;
     public string ShortcutButton => HasShortcut ? Loc.T("Update shortcuts") : Loc.T("Create shortcut");
 
     partial void OnNameChanged(string value)
@@ -96,6 +114,7 @@ public sealed partial class RemoteAppItem : ObservableObject
         if (_loading || string.IsNullOrWhiteSpace(value) || value == App.Name) return;
         App.Name = value.Trim();
         _page.Save();
+        _page.OnAppNameChanged();
     }
 
     partial void OnShapeChanged(ShapeChoice value)
@@ -145,7 +164,17 @@ public sealed partial class RemoteAppItem : ObservableObject
         _page.Save();
     }
 
-    public void ReloadIcon() => Icon = RemoteAppIcons.Load(App.Id) ?? RemoteAppIcons.LetterTile(App.Name, 128);
+    public void ReloadIcon()
+    {
+        if (RemoteAppIcons.Load(App.Id) is { } loaded) { Icon = loaded; return; }
+        if (App.UserId > 0)
+        {
+            using var tile = RemoteAppIcons.LetterTile(App.Name, 128);
+            Icon = RemoteAppIcons.ProfileBadged(tile, App.ProfileKind, 128);
+            return;
+        }
+        Icon = RemoteAppIcons.LetterTile(App.Name, 128);
+    }
 
     public void Changed()
     {
@@ -156,12 +185,35 @@ public sealed partial class RemoteAppItem : ObservableObject
 }
 
 /// <summary>An app on the device that can be added (the "Add an app" list).</summary>
-public sealed partial class AddableApp(string package, string name, bool added) : ObservableObject
+public sealed partial class AddableApp : ObservableObject
 {
-    public string Package { get; } = package;
-    public string Name { get; } = name;
-    public bool Added { get; } = added;
-    public string Note => Added ? Loc.T("added") : Package;
+    public AddableApp(string package, string name, bool added, int userId = 0, string profileKind = "", string profileName = "", bool hasMultipleInstances = false)
+    {
+        Package = package;
+        Name = name;
+        Added = added;
+        UserId = userId;
+        ProfileKind = profileKind;
+        ProfileName = profileName;
+        HasMultipleInstances = hasMultipleInstances;
+    }
+
+    public string Package { get; }
+    public string Name { get; }
+    public bool Added { get; }
+    public int UserId { get; }
+    public string ProfileKind { get; }
+    public string ProfileName { get; }
+    public bool HasMultipleInstances { get; }
+
+    public bool ShowPersonalBadge => UserId == 0 && HasMultipleInstances;
+    public bool ShowSecondaryBadge => UserId > 0;
+    public string ProfileBadge => RemoteAppsViewModel.ProfileShortLabel(UserId, ProfileKind, ProfileName);
+    public string ProfileLong => RemoteAppsViewModel.ProfileLongLabel(UserId, ProfileKind, ProfileName);
+    public string SuggestedRemoteName => UserId > 0 ? $"{Name} ({ProfileBadge})" : Name;
+    public string Note => UserId == 0
+        ? (Added ? Loc.T("added") : Package)
+        : (Added ? $"{Loc.T("added")} · {ProfileLong}" : $"{Package} · {ProfileLong}");
     internal bool HasRealIcon { get; set; }
     [ObservableProperty] public partial Bitmap? Icon { get; set; }
 }
@@ -171,9 +223,34 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
 {
     readonly AppServices _s;
     readonly MainViewModel _main;
-    readonly Dictionary<(string DeviceId, string Package), Bitmap> _iconCache = new();
+    readonly Dictionary<(string DeviceId, string Package, int UserId), Bitmap> _iconCache = new();
     List<AddableApp> _addAll = [];
     int _loadGeneration;
+
+    public static string ProfileShortLabel(int userId, string? kind, string? profileName)
+    {
+        if (userId <= 0) return Loc.T("Personal");
+        return kind switch
+        {
+            "work" => Loc.T("Work"),
+            "clone" => Loc.T("Clone"),
+            "private" => Loc.T("Private"),
+            _ => !string.IsNullOrWhiteSpace(profileName) ? profileName : Loc.F("Profile {0}", userId),
+        };
+    }
+
+    public static string ProfileLongLabel(int userId, string? kind, string? profileName)
+    {
+        if (userId <= 0) return Loc.T("Personal");
+        if (!string.IsNullOrWhiteSpace(profileName)) return profileName;
+        return kind switch
+        {
+            "work" => Loc.T("Work profile"),
+            "clone" => Loc.T("Clone"),
+            "private" => Loc.T("Private"),
+            _ => Loc.F("Profile {0}", userId),
+        };
+    }
 
     public static readonly IReadOnlyList<ShapeChoice> Shapes =
     [
@@ -208,11 +285,28 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     ];
     public IReadOnlyList<OpenModeChoice> OpenModeChoices => OpenModes;
 
+    public static readonly IReadOnlyList<RemoteAppSortChoice> SortModes =
+    [
+        new(RemoteAppSorter.Custom, Loc.T("Custom order")),
+        new(RemoteAppSorter.NameAsc, Loc.T("Name (A–Z)")),
+        new(RemoteAppSorter.NameDesc, Loc.T("Name (Z–A)")),
+        new(RemoteAppSorter.Device, Loc.T("Device")),
+        new(RemoteAppSorter.Profile, Loc.T("Profile")),
+    ];
+    public IReadOnlyList<RemoteAppSortChoice> SortChoices => SortModes;
+
+    bool _loadingSort;
+
     public RemoteAppsViewModel(AppServices services, MainViewModel main)
     {
         _s = services;
         _main = main;
         foreach (var a in _s.RemoteApps.All) Items.Add(new RemoteAppItem(this, a));
+        _loadingSort = true;
+        var savedSort = RemoteAppSorter.Normalize(_s.Data.Settings.RemoteAppsSort);
+        SelectedSort = SortModes.FirstOrDefault(m => m.Value == savedSort) ?? SortModes[0];
+        _loadingSort = false;
+        ApplySort();
         Selected = Items.FirstOrDefault();
         UpdateStates();
         _main.DevicesChanged += UpdateStates;
@@ -268,6 +362,45 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
 
     public ObservableCollection<RemoteAppItem> Items { get; } = new();
     public bool IsEmpty => Items.Count == 0;
+    public bool HasMultipleItems => Items.Count > 1;
+    [ObservableProperty] public partial RemoteAppSortChoice SelectedSort { get; set; } = SortModes[0];
+
+    partial void OnSelectedSortChanged(RemoteAppSortChoice value)
+    {
+        if (_loadingSort || value == null) return;
+        _s.Data.Settings.RemoteAppsSort = value.Value;
+        _s.Data.SaveSettings();
+        ApplySort();
+    }
+
+    internal void OnAppNameChanged()
+    {
+        if (SelectedSort.Value != RemoteAppSorter.Custom) ApplySort();
+    }
+
+    internal void ApplySort()
+    {
+        if (Items.Count <= 1)
+        {
+            MoveUpCommand.NotifyCanExecuteChanged();
+            MoveDownCommand.NotifyCanExecuteChanged();
+            return;
+        }
+        var present = Items.Select(i => i.App).ToHashSet();
+        var orderedApps = RemoteAppSorter.Sort(_s.RemoteApps.All.Where(present.Contains), SelectedSort.Value, _main.DeviceNameFor, NaturalComparer.Instance);
+        var byApp = Items.ToDictionary(i => i.App);
+        var selected = Selected;
+        for (var targetIdx = 0; targetIdx < orderedApps.Count; targetIdx++)
+        {
+            var item = byApp[orderedApps[targetIdx]];
+            var curIdx = Items.IndexOf(item);
+            if (curIdx >= 0 && curIdx != targetIdx)
+                Items.Move(curIdx, targetIdx);
+        }
+        if (Selected != selected) Selected = selected;
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
+    }
     public bool CanCreateShortcuts => OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
     public string ShortcutHint => OperatingSystem.IsWindows()
         ? Loc.T("Opens this app straight from Windows, with its own icon (a small Paneless logo in the corner shows where it comes from). Paneless starts by itself in the notification area if it isn’t running.")
@@ -277,8 +410,15 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         : Loc.T("In the application menu");
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(OpenInBrowserCommand), nameof(RemoveCommand), nameof(ShortcutCommand), nameof(ForgetPlaceCommand), nameof(ReloadIconCommand), nameof(ExportSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenCommand), nameof(OpenInBrowserCommand), nameof(ScreenshotCommand), nameof(ScrollingScreenshotCommand), nameof(RemoveCommand), nameof(ShortcutCommand), nameof(ForgetPlaceCommand), nameof(ReloadIconCommand), nameof(ExportSelectedCommand), nameof(MoveUpCommand), nameof(MoveDownCommand))]
     public partial RemoteAppItem? Selected { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScrollingScreenshotMenuLabel))]
+    public partial bool IsScrollingScreenshot { get; set; }
+    CancellationTokenSource? _scrollShotCts;
+    public string ScrollingScreenshotMenuLabel => IsScrollingScreenshot
+        ? Loc.T("Stop scrolling screenshot")
+        : Loc.T("Scrolling screenshot");
     public bool HasSelected => Selected != null;
     public string SelectedShortcutLabel => Selected?.ShortcutButton ?? Loc.T("Create shortcut");
     public bool SelectedHasPlace => Selected?.HasPlace == true;
@@ -321,8 +461,41 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
             }
             item.Changed();   // a window that just closed has a place to remember now
         }
+        if (SelectedSort?.Value == RemoteAppSorter.Device) ApplySort();
         OnPropertyChanged(nameof(SelectedShortcutLabel));
         OnPropertyChanged(nameof(SelectedHasPlace));
+    }
+
+    bool CanMoveUp() => Selected != null && Items.IndexOf(Selected) > 0;
+    bool CanMoveDown() => Selected != null && Items.IndexOf(Selected) is >= 0 and var idx && idx < Items.Count - 1;
+
+    [RelayCommand(CanExecute = nameof(CanMoveUp))]
+    void MoveUp() => MoveSelected(-1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveDown))]
+    void MoveDown() => MoveSelected(1);
+
+    void MoveSelected(int delta)
+    {
+        if (Selected is not { } item) return;
+        var idx = Items.IndexOf(item);
+        var target = idx + delta;
+        if (idx < 0 || target < 0 || target >= Items.Count) return;
+        if (SelectedSort.Value != RemoteAppSorter.Custom)
+        {
+            _loadingSort = true;
+            SelectedSort = SortModes[0];
+            _loadingSort = false;
+            _s.Data.Settings.RemoteAppsSort = RemoteAppSorter.Custom;
+            _s.Data.SaveSettings();
+        }
+        Items.Move(idx, target);
+        _s.RemoteApps.All.Clear();
+        _s.RemoteApps.All.AddRange(Items.Select(i => i.App));
+        Save();
+        if (Selected != item) Selected = item;
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
     }
 
     bool CanAct() => Selected != null;
@@ -338,6 +511,101 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         var err = await OpenAppInBrowserAsync(item.App);
         if (err != null) Say(err, StatusKind.Error);
         else Say(Loc.F("Opening {0} in your browser…", item.App.Name), StatusKind.Ok);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAct))]
+    async Task Screenshot()
+    {
+        if (Selected is not { } item) return;
+        if (_s.Demo) { Say(Loc.F("Demo mode: would take a screenshot of {0}.", item.App.Name), StatusKind.Ok); return; }
+        if (_s.Adb == null) return;
+        var session = _s.Mirrors?.RemoteAppSession(item.App.Id);
+        if (session == null)
+        {
+            Say(Loc.F("Open {0} first to take a screenshot.", item.App.Name), StatusKind.Warn);
+            return;
+        }
+        for (var i = 0; i < 30 && session.DisplayId == null && session.IsRunning; i++)
+            await Task.Delay(100);
+
+        Say(Loc.F("Taking a screenshot of {0}…", item.App.Name));
+        Func<nint> hwndOf = () =>
+        {
+            if (!OperatingSystem.IsWindows()) return 0;
+            try { session.Process.Refresh(); return session.Process.MainWindowHandle; }
+            catch { return 0; }
+        };
+        var (png, _, err) = await ScreenshotService.CaptureSingleAsync(_s.Adb, session.Serial, session.DisplayId, hwndOf);
+        if (png == null) { Say(err ?? Loc.T("Screenshot failed: the device didn't send an image."), StatusKind.Warn); return; }
+        try
+        {
+            var file = await ScreenshotService.SaveAsync(item.App.Name, png, scrolling: false);
+            Say(Loc.F("Screenshot saved: {0}", file), StatusKind.Ok);
+            Reveal.File(file);
+        }
+        catch (Exception ex) { Say(Loc.T("Couldn't save the screenshot: ") + ex.Message, StatusKind.Error); }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAct))]
+    async Task ScrollingScreenshot()
+    {
+        if (IsScrollingScreenshot)
+        {
+            _scrollShotCts?.Cancel();
+            return;
+        }
+        if (Selected is not { } item) return;
+        if (_s.Demo) { Say(Loc.F("Demo mode: would take a scrolling screenshot of {0}.", item.App.Name), StatusKind.Ok); return; }
+        if (_s.Adb == null) return;
+        var session = _s.Mirrors?.RemoteAppSession(item.App.Id);
+        if (session == null)
+        {
+            Say(Loc.F("Open {0} first to take a screenshot.", item.App.Name), StatusKind.Warn);
+            return;
+        }
+        for (var i = 0; i < 30 && session.DisplayId == null && session.IsRunning; i++)
+            await Task.Delay(100);
+
+        IsScrollingScreenshot = true;
+        using var cts = new CancellationTokenSource();
+        _scrollShotCts = cts;
+        try
+        {
+            Say(Loc.F("Capturing scrolling screenshot of {0}…", item.App.Name));
+            Func<nint> hwndOf = () =>
+            {
+                if (!OperatingSystem.IsWindows()) return 0;
+                try { session.Process.Refresh(); return session.Process.MainWindowHandle; }
+                catch { return 0; }
+            };
+            var res = await ScreenshotService.CaptureScrollingAsync(
+                _s.Adb,
+                session.Serial,
+                session.DisplayId,
+                control: null,
+                fallbackWindow: hwndOf,
+                onProgress: (pages, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsScrollingScreenshot)
+                        Say(Loc.F("Capturing scrolling screenshot (page {0})… Click again to finish.", pages));
+                }),
+                ct: cts.Token);
+
+            if (res.Png == null)
+            {
+                Say(res.Error ?? Loc.T("Screenshot failed: the device didn't send an image."), StatusKind.Warn);
+                return;
+            }
+            var file = await ScreenshotService.SaveAsync(item.App.Name, res.Png, scrolling: true);
+            Say(Loc.F("Scrolling screenshot saved ({0}): {1}", Loc.Count(res.Pages, "{0} page", "{0} pages"), file), StatusKind.Ok);
+            Reveal.File(file);
+        }
+        catch (Exception ex) { Say(Loc.T("Couldn't save the screenshot: ") + ex.Message, StatusKind.Error); }
+        finally
+        {
+            if (_scrollShotCts == cts) _scrollShotCts = null;
+            IsScrollingScreenshot = false;
+        }
     }
 
     /// <summary>Opens a remote app from the list by double-click.</summary>
@@ -427,7 +695,7 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         var row = _main.RowFor(item.App);
         if (row is not { CanMirror: true }) { Say(Loc.F("{0} needs to be on the network to read the icon.", _main.DeviceNameFor(item.App)), StatusKind.Warn); return; }
         Say(Loc.F("Reading the icon of {0}…", item.App.Name));
-        var png = await ReadIconAsync(row, item.App.Package);
+        var png = await ReadIconAsync(row, item.App.Package, item.App.UserId);
         RemoteAppIcons.Save(item.App, png);
         item.ReloadIcon();
         Say(png != null ? Loc.F("Updated the icon of {0}.", item.App.Name) : Loc.F("{0} didn't give its icon; it gets a letter instead.", _main.DeviceNameFor(item.App)),
@@ -441,20 +709,20 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         return await _s.Adb!.GetLauncherAppsAsync(serial);
     }
 
-    async Task<Dictionary<string, (string Name, byte[] Png)>> LoadAppIconsAsync(string serial, bool isWatch, int size, IEnumerable<string> packages)
+    async Task<Dictionary<string, (string Name, byte[] Png)>> LoadAppIconsAsync(string serial, bool isWatch, int size, IEnumerable<string> packages, int userId = 0)
     {
         if (_s.Helpers != null && await _s.Helpers.GetOrStartAsync(serial, isWatch) is { } helper)
-            try { var fast = await helper.GetAppIconsAsync(size, packages); if (fast.Count > 0) return fast; } catch { }
-        return await _s.Adb!.GetAppIconsAsync(serial, size, packages);
+            try { var fast = await helper.GetAppIconsAsync(size, packages, userId); if (fast.Count > 0) return fast; } catch { }
+        return await _s.Adb!.GetAppIconsAsync(serial, size, packages, userId);
     }
 
-    async Task<byte[]?> ReadIconAsync(DeviceRow row, string package)
+    async Task<byte[]?> ReadIconAsync(DeviceRow row, string package, int userId = 0)
     {
         try
         {
             var serial = await _s.Directory!.ConnectAsync(row);
             if (serial == null) return null;
-            var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 256, [package]);
+            var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 256, [package], userId);
             return icons.TryGetValue(package, out var i) ? i.Png : null;
         }
         catch { return null; }
@@ -584,6 +852,9 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         Items.Remove(item);
         Selected = Items.Count == 0 ? null : Items[Math.Min(index, Items.Count - 1)];
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasMultipleItems));
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
         Say(Loc.F("Removed {0}.", item.App.Name), StatusKind.Ok);
     }
 
@@ -594,13 +865,17 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     [ObservableProperty] public partial string AddFilter { get; set; } = "";
     [ObservableProperty] public partial string AddMessage { get; set; } = "";
     [ObservableProperty] public partial DeviceRow? AddDevice { get; set; }
+    [ObservableProperty] public partial ProfileFilterChoice? AddProfile { get; set; }
+    [ObservableProperty] public partial bool HasMultipleProfiles { get; set; }
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmAddCommand))]
     public partial AddableApp? AddSelected { get; set; }
     public ObservableCollection<DeviceRow> AddDevices { get; } = new();
+    public ObservableCollection<ProfileFilterChoice> AddProfiles { get; } = new();
     public ObservableCollection<AddableApp> AddApps { get; } = new();
 
     partial void OnAddFilterChanged(string value) => ShowAddApps();
+    partial void OnAddProfileChanged(ProfileFilterChoice? value) => ShowAddApps();
     partial void OnAddDeviceChanged(DeviceRow? value) { if (value != null && IsAdding) _ = LoadAddAppsAsync(value); }
 
     [RelayCommand]
@@ -624,17 +899,84 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         var generation = ++_loadGeneration;
         IsLoadingApps = true;
         AddApps.Clear();
+        AddProfiles.Clear();
+        AddProfile = null;
+        HasMultipleProfiles = false;
         AddMessage = Loc.F("Reading the apps of {0}…", row.Name);
         try
         {
-            bool Added(string p) => _s.RemoteApps.Find(row.GroupId, p) != null;
+            bool Added(string p, int u) => _s.RemoteApps.Find(row.GroupId, p, u) != null;
+
+            Bitmap MakePlaceholderIcon(LauncherApp a)
+            {
+                if (a.UserId > 0)
+                {
+                    using var tile = RemoteAppIcons.LetterTile(a.Name, 64);
+                    return RemoteAppIcons.ProfileBadged(tile, a.ProfileKind, 64);
+                }
+                return RemoteAppIcons.LetterTile(a.Name, 64);
+            }
+
+            int PopulateFromApps(List<LauncherApp> apps)
+            {
+                var pkgCounts = apps.GroupBy(a => a.Package, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+                var distinctProfiles = apps
+                    .GroupBy(a => a.UserId)
+                    .OrderBy(g => g.Key)
+                    .Select(g =>
+                    {
+                        var first = g.First();
+                        var label = g.Key == 0 ? Loc.T("Personal") : ProfileLongLabel(g.Key, first.ProfileKind, first.ProfileName);
+                        return new ProfileFilterChoice(g.Key, label);
+                    })
+                    .ToList();
+
+                AddProfiles.Clear();
+                if (distinctProfiles.Count > 1)
+                {
+                    AddProfiles.Add(new ProfileFilterChoice(null, Loc.T("All profiles")));
+                    foreach (var p in distinctProfiles) AddProfiles.Add(p);
+                    HasMultipleProfiles = true;
+                    AddProfile = AddProfiles[0];
+                }
+                else
+                {
+                    HasMultipleProfiles = false;
+                    AddProfile = null;
+                }
+
+                _addAll = apps.Select(a =>
+                {
+                    var cached = _iconCache.GetValueOrDefault((row.GroupId, a.Package, a.UserId));
+                    var multi = pkgCounts.GetValueOrDefault(a.Package) > 1;
+                    return new AddableApp(a.Package, a.Name, Added(a.Package, a.UserId), a.UserId, a.ProfileKind, a.ProfileName, multi)
+                    {
+                        Icon = cached ?? MakePlaceholderIcon(a),
+                        HasRealIcon = cached != null || _s.Demo,
+                    };
+                }).ToList();
+                ShowAddApps();
+                return distinctProfiles.Count;
+            }
+
             if (_s.Demo)
             {
                 string[] demo = ["Calculator", "Calendar", "Camera", "Chat", "Clock", "Files", "Maps", "Music", "Notes", "Photos", "Settings", "Weather"];
-                _addAll = demo.Select(n => new AddableApp("com.example." + n.ToLowerInvariant(), n, Added("com.example." + n.ToLowerInvariant()))
-                    { Icon = RemoteAppIcons.LetterTile(n, 64) }).ToList();
-                ShowAddApps();
-                AddMessage = Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
+                var demoApps = demo.Select(n => new LauncherApp("com.example." + n.ToLowerInvariant(), n))
+                    .Concat(
+                    [
+                        new LauncherApp("com.example.chat", "Chat", 10, "work", "Work profile"),
+                        new LauncherApp("com.example.files", "Files", 10, "work", "Work profile"),
+                        new LauncherApp("com.example.workmail", "Work Mail", 10, "work", "Work profile"),
+                    ])
+                    .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(a => a.UserId)
+                    .ToList();
+                var demoProfileCount = PopulateFromApps(demoApps);
+                AddMessage = demoProfileCount > 1
+                    ? Loc.F("{0} apps on {1} across {2} profiles. Pick one and click Add.", _addAll.Count, row.Name, demoProfileCount)
+                    : Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
                 return;
             }
             var serial = await _s.Directory!.ConnectAsync(row);
@@ -642,19 +984,10 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
             if (serial == null) { AddMessage = Loc.F("Couldn't connect to {0}.", row.Name); return; }
             var apps = await LoadLauncherAppsAsync(serial, row.Type == "Watch");
             var namesKnown = apps != null;
-            // The helper couldn't run: fall back to the package names of the apps you installed.
-            apps ??= (await _s.Adb!.GetPackagesAsync(serial, false)).Select(p => new LauncherApp(p.Name, p.Name)).ToList();
+            // The helper couldn't run: fall back to the package names of the apps you installed across profiles.
+            apps ??= await _s.Adb!.GetFallbackLauncherAppsAsync(serial);
             if (generation != _loadGeneration) return;
-            _addAll = apps.Select(a =>
-            {
-                var cached = _iconCache.GetValueOrDefault((row.GroupId, a.Package));
-                return new AddableApp(a.Package, a.Name, Added(a.Package))
-                {
-                    Icon = cached ?? RemoteAppIcons.LetterTile(a.Name, 64),
-                    HasRealIcon = cached != null,
-                };
-            }).ToList();
-            ShowAddApps();
+            var profileCount = PopulateFromApps(apps);
             if (!namesKnown)
             {
                 AddMessage = Loc.F("{0} apps on {1} (names and icons couldn't be read). Pick one and click Add.", _addAll.Count, row.Name);
@@ -664,38 +997,53 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
             var pending = _addAll.Where(a => !a.HasRealIcon).ToList();
             if (pending.Count == 0)
             {
-                AddMessage = Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
+                AddMessage = profileCount > 1
+                    ? Loc.F("{0} apps on {1} across {2} profiles. Pick one and click Add.", _addAll.Count, row.Name, profileCount)
+                    : Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
                 IsLoadingApps = false;
                 return;
             }
-            AddMessage = Loc.F("{0} apps on {1} (loading icons…). Pick one and click Add.", _addAll.Count, row.Name);
+            AddMessage = profileCount > 1
+                ? Loc.F("{0} apps on {1} across {2} profiles (loading icons…). Pick one and click Add.", _addAll.Count, row.Name, profileCount)
+                : Loc.F("{0} apps on {1} (loading icons…). Pick one and click Add.", _addAll.Count, row.Name);
             IsLoadingApps = false;
 
             // Load visible/searched apps first (fast ~1.5 s batch of 20), then the rest in larger batches of 60 so
             // typing in Search gets real icons almost immediately instead of waiting for A..Z.
             var first = true;
-            var attempted = new HashSet<string>();
+            var attempted = new HashSet<(string Package, int UserId)>();
             while (generation == _loadGeneration)
             {
-                var visible = AddApps.Where(a => !a.HasRealIcon && !attempted.Contains(a.Package)).Take(first ? 20 : 60).ToList();
-                var batch = visible.Count > 0 ? visible : _addAll.Where(a => !a.HasRealIcon && !attempted.Contains(a.Package)).Take(60).ToList();
+                var visible = AddApps.Where(a => !a.HasRealIcon && !attempted.Contains((a.Package, a.UserId))).Take(first ? 20 : 60).ToList();
+                var batch = visible.Count > 0 ? visible : _addAll.Where(a => !a.HasRealIcon && !attempted.Contains((a.Package, a.UserId))).Take(60).ToList();
                 if (batch.Count == 0) break;
                 first = false;
-                foreach (var a in batch) attempted.Add(a.Package);
-                var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 64, batch.Select(a => a.Package));
-                if (generation != _loadGeneration) return;
-                foreach (var a in batch)
+                foreach (var a in batch) attempted.Add((a.Package, a.UserId));
+                foreach (var grp in batch.GroupBy(a => a.UserId))
                 {
-                    if (icons.TryGetValue(a.Package, out var i) && RemoteAppIcons.FromPng(i.Png) is { } bmp)
+                    var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 64, grp.Select(a => a.Package), grp.Key);
+                    if (generation != _loadGeneration) return;
+                    foreach (var a in grp)
                     {
-                        a.Icon = bmp;
-                        a.HasRealIcon = true;
-                        _iconCache[(row.GroupId, a.Package)] = bmp;
+                        if (icons.TryGetValue(a.Package, out var i) && RemoteAppIcons.FromPng(i.Png) is { } rawBmp)
+                        {
+                            Bitmap finalBmp = rawBmp;
+                            if (a.UserId > 0)
+                            {
+                                finalBmp = RemoteAppIcons.ProfileBadged(rawBmp, a.ProfileKind, 64);
+                                rawBmp.Dispose();
+                            }
+                            a.Icon = finalBmp;
+                            a.HasRealIcon = true;
+                            _iconCache[(row.GroupId, a.Package, a.UserId)] = finalBmp;
+                        }
                     }
                 }
             }
             if (generation == _loadGeneration)
-                AddMessage = Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
+                AddMessage = profileCount > 1
+                    ? Loc.F("{0} apps on {1} across {2} profiles. Pick one and click Add.", _addAll.Count, row.Name, profileCount)
+                    : Loc.F("{0} apps on {1}. Pick one and click Add.", _addAll.Count, row.Name);
         }
         catch (Exception ex) { if (generation == _loadGeneration) AddMessage = Loc.T("Couldn't read the app list: ") + ex.Message; }
         finally { if (generation == _loadGeneration) IsLoadingApps = false; }
@@ -704,8 +1052,15 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     void ShowAddApps()
     {
         var q = AddFilter.Trim();
+        var profileId = AddProfile?.UserId;
         AddApps.Clear();
-        foreach (var a in _addAll.Where(a => q.Length == 0 || a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase) || a.Package.Contains(q, StringComparison.OrdinalIgnoreCase)))
+        foreach (var a in _addAll.Where(a =>
+            (profileId == null || a.UserId == profileId.Value)
+            && (q.Length == 0
+                || a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                || a.Package.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (a.UserId > 0 && (a.ProfileBadge.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+                                     || a.ProfileLong.Contains(q, StringComparison.CurrentCultureIgnoreCase))))))
             AddApps.Add(a);
     }
 
@@ -715,14 +1070,18 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
     async Task ConfirmAdd()
     {
         if (AddSelected is not { } a || AddDevice is not { } row) return;
-        await AddAsync(row, a.Package, a.Name);
+        await AddAsync(row, a.Package, a.SuggestedRemoteName, a.UserId, a.ProfileName, a.ProfileKind);
         IsAdding = false;
     }
 
     /// <summary>Adds an app of a device (also from the app manager). Returns what happened, for a status line.</summary>
-    public async Task<string> AddAsync(DeviceRow row, string package, string? name = null)
+    public Task<string> AddAsync(DeviceRow row, string package, string? name = null) =>
+        AddAsync(row, package, name, 0, null, null);
+
+    /// <summary>Adds an app of a device for a specific Android user/profile. Returns what happened, for a status line.</summary>
+    public async Task<string> AddAsync(DeviceRow row, string package, string? name, int userId, string? profileName, string? profileKind)
     {
-        if (_s.RemoteApps.Find(row.GroupId, package) is { } existing)
+        if (_s.RemoteApps.Find(row.GroupId, package, userId) is { } existing)
         {
             Selected = Items.FirstOrDefault(i => i.App == existing);
             var already = Loc.F("{0} is already one of your remote apps.", existing.Name);
@@ -731,7 +1090,12 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         }
         var app = new RemoteApp
         {
-            DeviceId = row.GroupId, Package = package, Name = name ?? package,
+            DeviceId = row.GroupId,
+            Package = package,
+            UserId = Math.Max(0, userId),
+            ProfileName = profileName ?? "",
+            ProfileKind = profileKind ?? "",
+            Name = name ?? package,
             Shape = row.Type == "Tablet" ? "tablet" : "phone",
         };
         byte[]? png = null;
@@ -743,7 +1107,7 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
             {
                 try
                 {
-                    var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 256, [package]);
+                    var icons = await LoadAppIconsAsync(serial, row.Type == "Watch", 256, [package], app.UserId);
                     if (icons.TryGetValue(package, out var i)) { png = i.Png; if (name == null && i.Name.Length > 0) app.Name = i.Name; }
                 }
                 catch { }
@@ -754,8 +1118,10 @@ public sealed partial class RemoteAppsViewModel : ObservableObject
         Save();
         var item = new RemoteAppItem(this, app);
         Items.Add(item);
+        ApplySort();
         Selected = item;
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasMultipleItems));
         UpdateStates();
         var done = Loc.F("Added {0}. Open it, or create a shortcut for it.", app.Name);
         Say(done, StatusKind.Ok);

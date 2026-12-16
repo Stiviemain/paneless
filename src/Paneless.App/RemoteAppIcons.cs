@@ -20,7 +20,9 @@ public static class RemoteAppIcons
     {
         Directory.CreateDirectory(RemoteAppStore.IconDir);
         using var own = png != null ? TryLoad(png) : null;
-        var ownPng = own != null ? png! : Encode(LetterTile(app.Name, 256));
+        using var baseBmp = own ?? LetterTile(app.Name, 256);
+        using var badged = app.UserId > 0 ? ProfileBadged(baseBmp, app.ProfileKind, 256) : null;
+        var ownPng = Encode(badged ?? baseBmp);
         File.WriteAllBytes(RemoteAppStore.IconPng(app.Id), ownPng);
         WriteIco(app);
         _cache.Remove(app.Id);
@@ -76,6 +78,65 @@ public static class RemoteAppIcons
         using (var ctx = rtb.CreateDrawingContext())
             ctx.DrawImage(Logo, new Rect(0, 0, size, size));
         return Encode(rtb);
+    }
+
+    /// <summary>Draws a top-right profile badge (work briefcase, clone overlap, or private lock) on an app icon,
+    /// leaving bottom-right free for the Paneless badge and bottom-left free for Windows' shortcut arrow.</summary>
+    public static RenderTargetBitmap ProfileBadged(Bitmap icon, string? profileKind, int size)
+    {
+        var rtb = new RenderTargetBitmap(new PixelSize(size, size), new Vector(96, 96));
+        using (var ctx = rtb.CreateDrawingContext())
+        {
+            ctx.DrawImage(icon, new Rect(0, 0, size, size));
+            var b = Math.Round(size * (size <= 32 ? 0.44 : 0.38));
+            var r = new Rect(size - b, 0, b, b);
+            var ring = Math.Max(1.0, size / 40.0);
+            ctx.DrawRectangle(Brushes.White, null, r, b * 0.28, b * 0.28);
+            var inner = r.Deflate(ring);
+            var fill = profileKind switch
+            {
+                "clone" => Color.Parse("#0D9488"),
+                "private" => Color.Parse("#7C3AED"),
+                _ => Color.Parse("#E8710A"),
+            };
+            ctx.DrawRectangle(new SolidColorBrush(fill), null, inner, b * 0.22, b * 0.22);
+
+            var stroke = Math.Max(1.0, inner.Width * 0.10);
+            var whitePen = new Pen(Brushes.White, stroke);
+            if (profileKind == "clone")
+            {
+                var sq = inner.Width * 0.40;
+                var off = inner.Width * 0.16;
+                var x0 = inner.X + (inner.Width - sq - off) / 2;
+                var y0 = inner.Y + (inner.Height - sq - off) / 2;
+                ctx.DrawRectangle(null, whitePen, new Rect(x0, y0, sq, sq), sq * 0.2, sq * 0.2);
+                ctx.DrawRectangle(Brushes.White, null, new Rect(x0 + off, y0 + off, sq, sq), sq * 0.2, sq * 0.2);
+            }
+            else if (profileKind == "private")
+            {
+                var bw = inner.Width * 0.52;
+                var bh = inner.Height * 0.38;
+                var bx = inner.X + (inner.Width - bw) / 2;
+                var by = inner.Y + inner.Height * 0.46;
+                ctx.DrawRectangle(Brushes.White, null, new Rect(bx, by, bw, bh), bw * 0.16, bw * 0.16);
+                var sw = bw * 0.62;
+                var sh = inner.Height * 0.26;
+                ctx.DrawRectangle(null, whitePen, new Rect(bx + (bw - sw) / 2, by - sh * 0.72, sw, sh), sw * 0.45, sw * 0.45);
+            }
+            else
+            {
+                var pad = inner.Width * 0.22;
+                var bw = inner.Width - 2 * pad;
+                var bh = bw * 0.68;
+                var bx = inner.X + pad;
+                var by = inner.Y + (inner.Height - bh) * 0.60;
+                ctx.DrawRectangle(Brushes.White, null, new Rect(bx, by, bw, bh), bw * 0.14, bw * 0.14);
+                var hw = bw * 0.44;
+                var hh = bh * 0.36;
+                ctx.DrawRectangle(null, whitePen, new Rect(bx + (bw - hw) / 2, by - hh * 0.72, hw, hh), hw * 0.2, hw * 0.2);
+            }
+        }
+        return rtb;
     }
 
     static RenderTargetBitmap Badged(Bitmap icon, int size)

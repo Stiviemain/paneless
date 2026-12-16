@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Reflection;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Paneless.Core;
 
@@ -20,6 +23,14 @@ public sealed class RemoteApp
     /// <summary>The device's id (its serial number), so it survives IP and port changes.</summary>
     public string DeviceId { get; set; } = "";
     public string Package { get; set; } = "";
+    /// <summary>Android user/profile id (0 = personal/primary, >0 = work profile, Shelter, clone, private space).</summary>
+    public int UserId { get; set; }
+    /// <summary>Display name of the Android profile (e.g. "Work profile", "Shelter"), empty for personal user 0.</summary>
+    public string ProfileName { get; set; } = "";
+    /// <summary>Profile kind reported by Android ("personal", "work", "clone", "private", "profile").</summary>
+    public string ProfileKind { get; set; } = "";
+    [JsonIgnore]
+    public bool IsSecondaryProfile => UserId > 0;
     /// <summary>What it's called in Paneless, its window and its shortcut.</summary>
     public string Name { get; set; } = "";
     /// <summary>"phone" (tall), "tablet" (wide) or "custom".</summary>
@@ -108,8 +119,10 @@ public sealed class RemoteApp
         // Standalone windows use --flex-display so dragging the window border adapts the virtual display.
         // Embedded tabs (e.g. RDM) are much wider than a phone, so omit --flex-display and let --render-fit=letterbox
         // preserve the configured phone/tablet/custom shape crisply centered inside the tab.
-        var args = new List<string> { "--window-title", title, $"--new-display={w}x{h}/{dpi}", "--render-fit=letterbox",
-            "--start-app=" + Package, "--no-vd-system-decorations" };
+        var args = new List<string> { "--window-title", title, $"--new-display={w}x{h}/{dpi}", "--render-fit=letterbox" };
+        // scrcpy's --start-app only launches user 0; secondary profiles are launched by Paneless via `am start --user` once the virtual display exists.
+        if (UserId <= 0) args.Add("--start-app=" + Package);
+        args.Add("--no-vd-system-decorations");
         if (!Audio) args.Add("--no-audio");
         if (embedded) args.Add("--window-borderless");
         else args.Add("--flex-display");
@@ -162,7 +175,8 @@ public sealed class RemoteAppStore
     public List<RemoteApp> All { get; }
     public event Action? Changed;
     public RemoteApp? Get(string id) => All.FirstOrDefault(a => a.Id == id);
-    public RemoteApp? Find(string deviceId, string package) => All.FirstOrDefault(a => a.DeviceId == deviceId && a.Package == package);
+    public RemoteApp? Find(string deviceId, string package, int userId = 0) =>
+        All.FirstOrDefault(a => a.DeviceId == deviceId && a.Package == package && a.UserId == userId);
 
     public void Save()
     {
@@ -177,8 +191,61 @@ public sealed class RemoteAppStore
     public static string IconBadgedPng(string id) => Path.Combine(IconDir, id + "-badged.png");
 }
 
+/// <summary>Sort modes and deterministic ordering for the Remote apps list.</summary>
+public static class RemoteAppSorter
+{
+    public const string Custom = "custom";
+    public const string NameAsc = "name";
+    public const string NameDesc = "name-desc";
+    public const string Device = "device";
+    public const string Profile = "profile";
+
+    public static string Normalize(string? mode) => mode switch
+    {
+        Custom or NameAsc or NameDesc or Device or Profile => mode,
+        _ => Custom,
+    };
+
+    public static List<RemoteApp> Sort(
+        IEnumerable<RemoteApp> apps,
+        string? mode,
+        Func<RemoteApp, string> deviceNameOf,
+        IComparer<string>? nameComparer = null)
+    {
+        var cmp = nameComparer ?? StringComparer.CurrentCultureIgnoreCase;
+        return Normalize(mode) switch
+        {
+            NameAsc => apps
+                .OrderBy(a => a.Name, cmp)
+                .ThenBy(a => a.UserId)
+                .ThenBy(a => deviceNameOf(a), cmp)
+                .ToList(),
+            NameDesc => apps
+                .OrderByDescending(a => a.Name, cmp)
+                .ThenBy(a => a.UserId)
+                .ThenBy(a => deviceNameOf(a), cmp)
+                .ToList(),
+            Device => apps
+                .OrderBy(a => deviceNameOf(a), cmp)
+                .ThenBy(a => a.Name, cmp)
+                .ThenBy(a => a.UserId)
+                .ToList(),
+            Profile => apps
+                .OrderBy(a => a.UserId == 0 ? 0 : 1)
+                .ThenBy(a => a.UserId)
+                .ThenBy(a => a.Name, cmp)
+                .ThenBy(a => deviceNameOf(a), cmp)
+                .ToList(),
+            _ => apps.ToList(),
+        };
+    }
+}
+
 /// <summary>An app with a launcher icon on a device, as the helper reports it.</summary>
-public sealed record LauncherApp(string Package, string Name);
+public sealed record LauncherApp(string Package, string Name, int UserId = 0, string ProfileKind = "", string ProfileName = "");
+
+/// <summary>An Android user/profile on a device (user 0 = personal, &gt;0 = work profile / Shelter / clone / private space).</summary>
+public sealed record DeviceUserProfile(int UserId, string Kind, string Name);
 
 /// <summary>Reads app names and launcher icons with Paneless' small helper on the device (tools/android-helper):
 /// started like scrcpy's own server with app_process, it only reads, and nothing gets installed.</summary>
@@ -231,13 +298,14 @@ public sealed partial class AdbClient
 
     /// <summary>Launcher icons (PNG, size × size, in the device's icon shape) and names of some apps. Apps the device
     /// doesn't know, or can't draw, are left out.</summary>
-    public async Task<Dictionary<string, (string Name, byte[] Png)>> GetAppIconsAsync(string serial, int size, IEnumerable<string> packages)
+    public async Task<Dictionary<string, (string Name, byte[] Png)>> GetAppIconsAsync(string serial, int size, IEnumerable<string> packages, int userId = 0)
     {
         var result = new Dictionary<string, (string, byte[])>();
         if (!await PushHelperAsync(serial)) return result;
+        var userArg = userId > 0 ? $"--user {userId.ToString(CultureInfo.InvariantCulture)} " : "";
         foreach (var chunk in packages.Where(IsPackageName).Distinct().Chunk(60))
         {
-            var r = await ShellAsync(serial, $"{HelperRun} icons {size} {string.Join(' ', chunk)}", TimeSpan.FromSeconds(60));
+            var r = await ShellAsync(serial, $"{HelperRun} icons {size.ToString(CultureInfo.InvariantCulture)} {userArg}{string.Join(' ', chunk)}", TimeSpan.FromSeconds(60));
             foreach (var (pkg, name, png) in ParseIcons(r.Output)) result[pkg] = (name, png);
         }
         return result;
@@ -245,11 +313,122 @@ public sealed partial class AdbClient
 
     static bool IsPackageName(string p) => p.Length > 0 && p.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_');
 
-    public static List<LauncherApp> ParseLauncherApps(string output) =>
-        output.Split('\n').Select(l => l.TrimEnd('\r').Split('\t'))
-            .Where(p => p.Length == 2 && IsPackageName(p[0]))
-            .Select(p => new LauncherApp(p[0], p[1].Length > 0 ? p[1] : p[0]))
-            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    [GeneratedRegex(@"UserInfo\{(\d+):([^:]*):([0-9a-fA-F]+)\}")]
+    private static partial Regex UserInfoLineRx();
+
+    /// <summary>Parses <c>pm list users</c> output into personal (0) and profile (&gt;0) entries.</summary>
+    public static List<DeviceUserProfile> ParseUsers(string output)
+    {
+        var byId = new Dictionary<int, DeviceUserProfile>
+        {
+            [0] = new(0, "personal", ""),
+        };
+        foreach (Match m in UserInfoLineRx().Matches(output))
+        {
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) || id <= 0)
+                continue;
+            if (byId.ContainsKey(id)) continue;
+            var rawName = m.Groups[2].Value.Trim();
+            if (!int.TryParse(m.Groups[3].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var flags))
+                flags = 0;
+            var managed = (flags & 0x20) != 0;
+            var clone = id is 95 or 999;
+            if (!managed && (flags & 0x1000) == 0 && !clone) continue;
+            var kind = managed ? "work" : clone ? "clone" : "profile";
+            byId[id] = new DeviceUserProfile(id, kind, rawName);
+        }
+        return byId.Values.OrderBy(p => p.UserId).ToList();
+    }
+
+    /// <summary>Fallback app listing across user profiles when the on-device helper cannot run.</summary>
+    public async Task<List<LauncherApp>> GetFallbackLauncherAppsAsync(string serial)
+    {
+        var usersOut = await ShellAsync(serial, "pm list users", TimeSpan.FromSeconds(8));
+        var profiles = ParseUsers(usersOut.Output);
+        var list = new List<LauncherApp>();
+        foreach (var p in profiles)
+        {
+            var r = await ShellAsync(serial, $"pm list packages -3 --user {p.UserId.ToString(CultureInfo.InvariantCulture)}", TimeSpan.FromSeconds(20));
+            foreach (var line in Lines(r.Output))
+            {
+                if (!line.StartsWith("package:", StringComparison.Ordinal)) continue;
+                var pkg = line[8..].Trim();
+                if (IsPackageName(pkg))
+                    list.Add(new LauncherApp(pkg, pkg, p.UserId, p.Kind, p.Name));
+            }
+        }
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(a => a.UserId)
+            .ToList();
+    }
+
+    /// <summary>Builds a shell command that launches <paramref name="package"/> for <paramref name="userId"/> on virtual display <paramref name="displayId"/>.</summary>
+    public static string? BuildLaunchAppOnDisplayCommand(string package, int displayId, int userId)
+    {
+        if (!IsPackageName(package) || displayId <= 0 || userId < 0) return null;
+        var d = displayId.ToString(CultureInfo.InvariantCulture);
+        var u = userId.ToString(CultureInfo.InvariantCulture);
+        return $"wm set-display-windowing-mode -d {d} 1 2>/dev/null; {HelperRun} launch {package} {u} {d}";
+    }
+
+    /// <summary>Interprets the output of <see cref="BuildLaunchAppOnDisplayCommand"/> for user-friendly profile error reporting.</summary>
+    public static (bool Ok, string? Error) EvaluateLaunchOutput(ProcessResult r, string package, int userId)
+    {
+        var outText = r.Output ?? "";
+        var failed = !r.Ok
+            || outText.Contains("Error:", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("Exception", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("not running", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("stopped", StringComparison.OrdinalIgnoreCase);
+        if (!failed) return (true, null);
+        if (outText.Contains("not running", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("quiet", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("paused", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("locked", StringComparison.OrdinalIgnoreCase)
+            || outText.Contains("stopped", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, Text.T("Make sure the work profile is turned on and unlocked on the device."));
+        }
+        var lines = outText.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var detail = lines.FirstOrDefault(l => l.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)) is { } errLine
+                ? errLine[6..].Trim()
+            : lines.FirstOrDefault(l => l.Contains("Exception:", StringComparison.OrdinalIgnoreCase)
+                                     || l.Contains("Error:", StringComparison.OrdinalIgnoreCase))
+            ?? lines.FirstOrDefault(l => !l.StartsWith("at ", StringComparison.Ordinal))
+            ?? r.LastLine;
+        return (false, Text.F("Couldn't start {0} in profile {1}: {2}", package, userId, detail));
+    }
+
+    /// <summary>Launches <paramref name="package"/> in <paramref name="userId"/> onto virtual display <paramref name="displayId"/>.</summary>
+    public async Task<(bool Ok, string? Error)> LaunchAppOnDisplayAsync(string serial, string package, int displayId, int userId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cmd = BuildLaunchAppOnDisplayCommand(package, displayId, userId);
+        if (cmd == null) return (false, Text.T("Couldn't start the app in the work profile."));
+        if (!await PushHelperAsync(serial)) return (false, Text.T("Couldn't copy the helper to the device."));
+        var r = await ShellAsync(serial, cmd, TimeSpan.FromSeconds(12));
+        return EvaluateLaunchOutput(r, package, userId);
+    }
+
+    public static List<LauncherApp> ParseLauncherApps(string output)
+    {
+        var list = new List<LauncherApp>();
+        foreach (var raw in output.Split('\n'))
+        {
+            var p = raw.TrimEnd('\r').Split('\t');
+            if (p.Length < 2 || p.Length > 5 || !IsPackageName(p[0])) continue;
+            var userId = 0;
+            if (p.Length >= 3 && (!int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out userId) || userId < 0))
+                continue;
+            var kind = p.Length >= 4 ? p[3] : "";
+            var profileName = p.Length >= 5 ? p[4] : "";
+            var name = p[1].Length > 0 ? p[1] : p[0];
+            list.Add(new LauncherApp(p[0], name, userId, kind, profileName));
+        }
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(a => a.UserId)
+            .ToList();
+    }
 
     public static IEnumerable<(string Package, string Name, byte[] Png)> ParseIcons(string output)
     {

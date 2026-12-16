@@ -181,6 +181,34 @@ public sealed class DeviceControl : IAsyncDisposable
         return SendAsync(b);
     }
 
+    /// <summary>Smooth vertical/pan drag that pauses briefly before lifting so Android does not trigger fling momentum.</summary>
+    public async Task DragAsync(int x1, int y1, int x2, int y2, int screenW, int screenH, int durationMs = 550, int holdMs = 80, CancellationToken ct = default)
+    {
+        const long ScrollPointerId = 0x50414E454C000001L;
+        const int steps = 18;
+        int lastX = x1, lastY = y1;
+        await TouchAsync(ActionDown, ScrollPointerId, x1, y1, screenW, screenH);
+        try
+        {
+            var stepMs = Math.Max(10, durationMs / steps);
+            for (var i = 1; i <= steps; i++)
+            {
+                await Task.Delay(stepMs, ct);
+                var t = i / (double)steps;
+                // Ease-out near the end so momentum is near zero at release.
+                var eased = 1 - Math.Pow(1 - t, 1.6);
+                lastX = (int)Math.Round(x1 + (x2 - x1) * eased);
+                lastY = (int)Math.Round(y1 + (y2 - y1) * eased);
+                await TouchAsync(ActionMove, ScrollPointerId, lastX, lastY, screenW, screenH);
+            }
+            if (holdMs > 0) await Task.Delay(holdMs, ct);
+        }
+        finally
+        {
+            try { await TouchAsync(ActionUp, ScrollPointerId, lastX, lastY, screenW, screenH); } catch { }
+        }
+    }
+
     /// <summary>Types text as if from a keyboard (works where pasting is blocked). Sent in pieces of up to 300 bytes.</summary>
     public async Task TypeTextAsync(string text)
     {

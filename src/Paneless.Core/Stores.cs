@@ -66,6 +66,8 @@ public sealed class AppSettings
     public bool BrowserServerKeepReady { get; set; }
     /// <summary>Fixed localhost port for browser tabs and saved bookmarks (default 47831).</summary>
     public int BrowserServerPort { get; set; } = 47831;
+    /// <summary>Sort mode for the Remote apps list ("custom", "name", "name-desc", "device", or "profile").</summary>
+    public string RemoteAppsSort { get; set; } = RemoteAppSorter.Custom;
 }
 
 public sealed class UnlockEntry

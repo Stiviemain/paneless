@@ -2,6 +2,7 @@ using Paneless.App.Localization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Paneless.App.Platform;
+using Paneless.App.Services;
 using Paneless.Core;
 
 namespace Paneless.App.ViewModels;
@@ -169,11 +170,18 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
 
     [ObservableProperty] public partial bool IsRecording { get; set; }
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ScrollingScreenshotTooltip))]
+    public partial bool IsScrollingScreenshot { get; set; }
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GroupControlMenuLabel))]
     public partial bool IsGroupControl { get; set; }
     public bool GroupControlAvailable => OperatingSystem.IsWindows() && IsPrimary;
+    public string ScrollingScreenshotTooltip => IsScrollingScreenshot
+        ? Loc.T("Click to stop capturing and save what’s been stitched so far")
+        : Loc.T("Scrolling screenshot: captures the full scrollable page to Documents\\Paneless");
 
     MirrorSession? _recording;
+    CancellationTokenSource? _scrollShotCts;
     object? _group;   // GroupControl (Windows only)
 
     [RelayCommand]
@@ -338,19 +346,78 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
     async Task Screenshot()
     {
         if (_s.Adb == null) return;
+        int? displayId = null;
+        if (IsSecondary)
+        {
+            displayId = _session.DisplayId ?? await DisplayIdAsync();
+            if (displayId is not > 0) { Hint = Loc.T("This screen isn't ready yet."); return; }
+        }
         Hint = Loc.T("Taking a screenshot…");
-        var png = await _s.Adb.ScreencapAsync(_session.Serial);
-        if (png == null) { Hint = Loc.T("Screenshot failed: the device didn't send an image."); return; }
+        var (png, _, err) = await ScreenshotService.CaptureSingleAsync(_s.Adb, _session.Serial, displayId, MirrorWindow);
+        if (png == null) { Hint = err ?? Loc.T("Screenshot failed: the device didn't send an image."); return; }
         try
         {
-            Directory.CreateDirectory(ScriptRunner.OutputDir);
-            var name = string.Concat(_row.Name.Select(ch => char.IsLetterOrDigit(ch) ? ch : '-')) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png";
-            var file = Path.Combine(ScriptRunner.OutputDir, name);
-            await File.WriteAllBytesAsync(file, png);
+            var file = await ScreenshotService.SaveAsync(_session.Name, png, scrolling: false);
             Hint = Loc.F("Screenshot saved: {0}", file);
             Reveal(file);
         }
         catch (Exception ex) { Hint = Loc.T("Couldn't save the screenshot: ") + ex.Message; }
+    }
+
+    [RelayCommand]
+    async Task ScrollingScreenshot()
+    {
+        if (_s.Adb == null) return;
+        if (IsScrollingScreenshot)
+        {
+            _scrollShotCts?.Cancel();
+            return;
+        }
+        int? displayId = null;
+        if (IsSecondary)
+        {
+            displayId = _session.DisplayId ?? await DisplayIdAsync();
+            if (displayId is not > 0) { Hint = Loc.T("This screen isn't ready yet."); return; }
+        }
+
+        IsScrollingScreenshot = true;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _scrollShotCts = linked;
+        try
+        {
+            Hint = Loc.T("Capturing scrolling screenshot…");
+            var control = await ControlAsync();
+            var res = await ScreenshotService.CaptureScrollingAsync(
+                _s.Adb,
+                _session.Serial,
+                displayId,
+                control,
+                MirrorWindow,
+                onProgress: (pages, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsScrollingScreenshot)
+                        Hint = Loc.F("Capturing scrolling screenshot (page {0})… Click again to finish.", pages);
+                }),
+                ct: linked.Token);
+
+            if (res.Png == null)
+            {
+                Hint = res.Error ?? Loc.T("Screenshot failed: the device didn't send an image.");
+                return;
+            }
+            var file = await ScreenshotService.SaveAsync(_session.Name, res.Png, scrolling: true);
+            Hint = Loc.F("Scrolling screenshot saved ({0}): {1}", Loc.Count(res.Pages, "{0} page", "{0} pages"), file);
+            Reveal(file);
+        }
+        catch (Exception ex)
+        {
+            Hint = Loc.T("Couldn't save the screenshot: ") + ex.Message;
+        }
+        finally
+        {
+            if (_scrollShotCts == linked) _scrollShotCts = null;
+            IsScrollingScreenshot = false;
+        }
     }
 
     /// <summary>Shows the saved file or folder in the file manager.</summary>
@@ -422,6 +489,7 @@ public sealed partial class ToolbarViewModel : ObservableObject, IAsyncDisposabl
     public async ValueTask DisposeAsync()
     {
         StopKeymap();
+        _scrollShotCts?.Cancel();
         if (_recording is { } rec) { MirrorManager.Stop(rec); _recording = null; }
         if (OperatingSystem.IsWindows() && _group is GroupControl g) { _group = null; await g.DisposeAsync(); }
         _cts.Cancel();

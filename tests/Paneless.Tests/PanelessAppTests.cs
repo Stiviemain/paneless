@@ -48,6 +48,8 @@ public sealed class PanelessAppTests
         Assert.Contains("'nonce-", csp);
 
         var html = await http.GetStringAsync(baseUrl + "/mirror/demo-pixel");
+        Assert.Contains("id=\"btnShot\"", html);
+        Assert.Contains("id=\"btnScrollShot\"", html);
         var tokMatch = Regex.Match(html, @"""token"":""([0-9a-f]+)""");
         Assert.True(tokMatch.Success);
         var token = tokMatch.Groups[1].Value;

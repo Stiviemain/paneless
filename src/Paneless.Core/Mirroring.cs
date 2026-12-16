@@ -29,6 +29,10 @@ public sealed class MirrorSession
     public bool SuppressLockOnClose { get; set; }
     /// <summary>Remote app windows: which remote app this is (<see cref="RemoteApp.Id"/>).</summary>
     public string? RemoteAppId { get; init; }
+    /// <summary>Secondary-profile remote app windows: package launched via <c>am start --user</c>.</summary>
+    public string? LaunchPackage { get; init; }
+    /// <summary>Secondary-profile remote app windows: Android user id (&gt; 0) to launch into.</summary>
+    public int LaunchUserId { get; init; }
     /// <summary>App and second-screen windows: the number of the virtual display scrcpy created (from its log).</summary>
     public int? DisplayId { get; set; }
     /// <summary>Camera windows: how often it was reopened after the device cut the camera off.</summary>
@@ -44,6 +48,7 @@ public sealed class MirrorSession
 /// <summary>Starts scrcpy windows and reports when one stops because of an error.</summary>
 public sealed partial class MirrorManager(ToolPaths tools)
 {
+    readonly AdbClient _adb = new(tools.Adb);
     readonly List<MirrorSession> _sessions = new();
     readonly object _lock = new();
 
@@ -116,7 +121,8 @@ public sealed partial class MirrorManager(ToolPaths tools)
     {
         var args = app.ScrcpyArgs(title, o, embedded, maxClientArea);
         if ((o.KeepAwake || app.ScreenOff) && !HasDisplaySession(serial)) args.Add("--screen-off-timeout=3600");
-        return StartCore(serial, title, SessionKind.App, args, lockOnClose: o.LockOnClose, remoteAppId: app.Id, deviceId: deviceId ?? app.DeviceId);
+        return StartCore(serial, title, SessionKind.App, args, lockOnClose: o.LockOnClose, remoteAppId: app.Id, deviceId: deviceId ?? app.DeviceId,
+            launchPackage: app.UserId > 0 ? app.Package : null, launchUserId: app.UserId);
     }
 
     /// <summary>The running window of a remote app, if it's open.</summary>
@@ -254,7 +260,7 @@ public sealed partial class MirrorManager(ToolPaths tools)
     }
 
     MirrorSession StartCore(string serial, string name, SessionKind kind, IEnumerable<string> args, string? outputFile = null, int restarts = 0, bool lockOnClose = false,
-        string? remoteAppId = null, string? deviceId = null)
+        string? remoteAppId = null, string? deviceId = null, string? launchPackage = null, int launchUserId = 0)
     {
         var psi = new ProcessStartInfo(tools.Scrcpy)
         {
@@ -288,7 +294,9 @@ public sealed partial class MirrorManager(ToolPaths tools)
                 // On tablets with Desktop/Freeform mode (e.g. Xiaomi HyperOS, Samsung DeX), new virtual displays
                 // default to FREEFORM so apps open as tiny centered floating cards. Switching the virtual display
                 // immediately to WINDOWING_MODE_FULLSCREEN (1) makes every app fill the window edge-to-edge.
-                if (displayId > 0 && session.Kind is SessionKind.App or SessionKind.Screen)
+                if (displayId > 0 && session.LaunchUserId > 0 && !string.IsNullOrEmpty(session.LaunchPackage))
+                    _ = LaunchWorkProfileAppAsync(session, displayId);
+                else if (displayId > 0 && session.Kind is SessionKind.App or SessionKind.Screen)
                     _ = EnsureDisplayFullscreenAsync(session, displayId);
             }
         }
@@ -296,7 +304,7 @@ public sealed partial class MirrorManager(ToolPaths tools)
         p.ErrorDataReceived += Append;
 
         session = new MirrorSession { Serial = serial, DeviceId = deviceId, Name = name, Process = p, LogPath = log, Kind = kind, OutputFile = outputFile, Args = args.ToList(), Restarts = restarts, LockOnClose = lockOnClose,
-            RemoteAppId = remoteAppId };
+            RemoteAppId = remoteAppId, LaunchPackage = launchPackage, LaunchUserId = launchUserId };
         p.Exited += (_, _) =>
         {
             p.WaitForExit(3000);   // flush the output handlers (bounded: a leftover child could hold the pipe)
@@ -334,6 +342,38 @@ public sealed partial class MirrorManager(ToolPaths tools)
     {
         try { await ProcessRunner.RunAsync(tools.Adb, ["-s", serial, "shell", "input", "keyevent", "KEYCODE_SLEEP"], TimeSpan.FromSeconds(5)); }
         catch { /* device already disconnected */ }
+    }
+
+    async Task LaunchWorkProfileAppAsync(MirrorSession session, int displayId)
+    {
+        try
+        {
+            var pkg = session.LaunchPackage;
+            if (string.IsNullOrEmpty(pkg)) return;
+            var (ok, err) = await _adb.LaunchAppOnDisplayAsync(session.Serial, pkg, displayId, session.LaunchUserId);
+            if (!ok)
+            {
+                if (session.IsRunning)
+                {
+                    session.StoppedByUs = true;
+                    Stop(session);
+                    Failed?.Invoke(session, err ?? Text.T("Couldn't start the app in the work profile."));
+                }
+                return;
+            }
+            await Task.Delay(900);
+            if (session.IsRunning)
+                await ProcessRunner.RunAsync(tools.Adb, ["-s", session.Serial, "shell", "wm", "set-display-windowing-mode", "-d", displayId.ToString(), "1"], TimeSpan.FromSeconds(5));
+        }
+        catch (Exception ex)
+        {
+            if (session.IsRunning)
+            {
+                session.StoppedByUs = true;
+                Stop(session);
+                Failed?.Invoke(session, ex.Message);
+            }
+        }
     }
 
     async Task EnsureDisplayFullscreenAsync(MirrorSession session, int displayId)
