@@ -105,11 +105,14 @@ public static partial class ScriptText
     static bool IsInsideOutputDir(string localPath)
     {
         if (string.IsNullOrWhiteSpace(localPath) || Path.IsPathRooted(localPath)) return false;
+        if (localPath[0] is '/' or '\\') return false;
+        if (localPath.Length >= 2 && char.IsAsciiLetter(localPath[0]) && localPath[1] == ':') return false;
         try
         {
             var root = Path.GetFullPath(ScriptRunner.OutputDir)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var candidate = Path.GetFullPath(Path.Combine(root, localPath));
+            var normalized = localPath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            var candidate = Path.GetFullPath(Path.Combine(root, normalized));
             var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             return candidate.StartsWith(root, cmp);
         }

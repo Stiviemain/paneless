@@ -84,6 +84,7 @@ public sealed class CoreSecurityTests
 
         Assert.Null(ScriptText.ToAdbArgs("adb pull /sdcard/x ../../evil.bat", vars).Args);
         Assert.Null(ScriptText.ToAdbArgs(@"adb push C:\secret.txt /sdcard/", vars).Args);
+        Assert.Null(ScriptText.ToAdbArgs("adb push /etc/passwd /sdcard/", vars).Args);
         Assert.Null(ScriptText.ToAdbArgs("adb forward tcp:1234 tcp:1234", vars).Args);
         Assert.Null(ScriptText.ToAdbArgs("adb reverse tcp:1234 tcp:1234", vars).Args);
         Assert.Null(ScriptText.ToAdbArgs("adb root", vars).Args);
