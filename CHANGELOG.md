@@ -2,7 +2,7 @@
 
 All notable changes to Paneless. Versions follow [Semantic Versioning](https://semver.org).
 
-## 1.0.0-beta.9 (2026-12-16)
+## 1.0.0-beta.10 (2026-12-16)
 
 Run Work Profile and cloned Android apps (Shelter, Island, Insular, Clone/Private Space) as Remote apps alongside your personal apps, sort and reorder your Remote apps list, capture stitched vertical scrolling screenshots, plus security hardening across the helper daemon, browser bridge, and Microsoft Store MSIX packaging.
 
